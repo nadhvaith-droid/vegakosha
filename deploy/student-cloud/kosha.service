@@ -11,7 +11,7 @@ Wants=network-online.target
 Type=simple
 User=kosha
 Group=kosha
-WorkingDirectory=/opt/kosha/server
+WorkingDirectory=/opt/kosha/app/server
 EnvironmentFile=/etc/kosha/kosha.env
 ExecStart=/opt/kosha/venv/bin/uvicorn kosha.app:app --host 127.0.0.1 --port 8080 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1 --limit-concurrency 120 --timeout-keep-alive 30
 Restart=on-failure

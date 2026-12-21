@@ -14,7 +14,7 @@ from __future__ import annotations
 from . import config
 
 APP_CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-           "font-src 'self'; connect-src 'self' http://127.0.0.1:47321 ws://127.0.0.1:47321; frame-src 'self'; worker-src 'self'; object-src 'none'; "
+           "font-src 'self' data:; connect-src 'self' http://127.0.0.1:47321 ws://127.0.0.1:47321; frame-src 'self'; worker-src 'self'; object-src 'none'; "
            "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 OFFICE_PREFIX = "/static/office-addin/"

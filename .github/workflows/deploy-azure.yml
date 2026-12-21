@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Deploy to Azure
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-azure
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify JS & Server Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: server/requirements.txt
+
+      - name: Install Python dependencies
+        run: pip install -r server/requirements.txt pytest
+
+      - name: Check web client JS syntax
+        run: node scripts/check_js.mjs
+
+      - name: Run core pytest suites
+        working-directory: server
+        run: pytest -q tests/test_production_readiness.py tests/test_workflow_upgrades.py tests/test_mirror_continuity.py tests/test_security_unit.py
+
+      - name: Run end-to-end API tests
+        working-directory: server
+        run: python tests/test_api.py
+
+  deploy:
+    name: SSH Deploy to Azure VM
+    needs: verify
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      AZURE_HOST: ${{ secrets.AZURE_HOST }}
+      AZURE_USER: ${{ secrets.AZURE_USER }}
+      AZURE_SSH_KEY: ${{ secrets.AZURE_SSH_KEY }}
+    steps:
+      - name: Check deployment secrets
+        id: check_secrets
+        run: |
+          if [ -z "$AZURE_HOST" ] || [ -z "$AZURE_USER" ] || [ -z "$AZURE_SSH_KEY" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Notice: AZURE_HOST, AZURE_USER, or AZURE_SSH_KEY secret not configured yet. Skipping SSH deploy."
+          else
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Deploy via SSH and update.sh
+        if: steps.check_secrets.outputs.configured == 'true'
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$AZURE_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          ssh-keyscan -H "$AZURE_HOST" >> ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=yes "${AZURE_USER}@${AZURE_HOST}" "sudo /opt/kosha/app/deploy/student-cloud/update.sh"
+
+      - name: Smoke-check public HTTPS endpoint
+        if: steps.check_secrets.outputs.configured == 'true'
+        run: |
+          curl -fsS --retry 3 --retry-delay 3 https://pdm.teamvega.space/api/health
+          echo ""

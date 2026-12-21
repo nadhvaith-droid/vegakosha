@@ -1,45 +1,26 @@
-# Kosha
+# VEGAKosha
 
-> Kosha is a free, open-source, self-hosted product lifecycle management (PLM) and product data management (PDM) system for engineering companies. It keeps CAD files (SolidWorks, DXF, STEP, STL), drawings, PDFs and Office files under revision control, and manages engineering bills of materials (BOMs) and engineering change orders (ECOs); people sign in with local accounts or through OAuth2 / OpenID Connect. Python server (Starlette, SQLite or PostgreSQL), plain-JavaScript browser client, add-in SDK in Python and C#. Licences: AGPL-3.0-or-later (server and web client), Apache-2.0 (SDKs and add-ins), CC BY 4.0 (packs and documentation). Status: 1.0 release candidate.
+> VEGAKosha is a self-hosted product lifecycle management (PLM) and product data management (PDM) workbench forked from [Kosha](https://github.com/kishor-desarda/Kosha) by Kishor Desarda (`kishor-desarda`). It combines a Python server (Starlette + Uvicorn, SQLite WAL or PostgreSQL), a zero-bundler browser UI built with IBM Carbon Web Components (`g10`/`g90`) and AG Grid Community (`Balham`), a .NET 8 WebView2 Desktop app (`Kosha.Desktop.exe`) with a live 1:1 `C:\Kosha\` mirror, and a SolidWorks COM add-in (`Kosha.SolidWorks.dll`). Licences: AGPL-3.0-or-later (core/web), Apache-2.0 (SDKs/add-ins), CC BY 4.0 (packs/docs).
 
 Key facts:
 
-- Every file version is stored once by its SHA-256 fingerprint and written safely to disk before check-in completes; backups are verified and restore-tested.
-- Lifecycle: In work, In review, Released, Obsolete. Revisions A, B, C... skipping I, O, Q, S, X, Z (ASME Y14.35).
-- Roles: viewer, engineer, approver, admin.
-- Every server describes its REST API at /api/docs and /api/openapi.json.
-- Add-ins (notifiers, CAD add-ins, file types, industry packs) run behind a guard with time-outs and permissions an admin approves.
-- Optional AI assistance (off by default; any OpenAI-compatible server, including local runners): classification suggestions, change-log drafts and Ask Kosha; nothing is saved until a person accepts it.
-- Themes: Light, Dark, High contrast and "Same as my computer", chosen per user.
-- Demo data belongs to the invented company Demo Engineering (mixers, conveyors, pumps).
+- Production URL: https://pdm.teamvega.space (Azure Ubuntu 24.04 `Standard_B2ats_v2`, repo at `/opt/kosha/app/`, Caddy TLS, Hot SSD + Cold 5 TB Google Drive via `rclone` and 2-hour `restic` backups).
+- Every file version is stored once by SHA-256 fingerprint with atomic `fsync` writes; lifecycle states are In work, Prototyping, In review, Released, Obsolete; revisions follow ASME Y14.35 (skipping I, O, Q, S, X, Z).
+- Strict 1:1 mirror invariant: `C:\Kosha\` mirrors Kosha Explorer with zero hidden `.kosha` folders inside (local state lives in `%LOCALAPPDATA%\VEGAKosha\`, shared DPAPI auth lives in `%APPDATA%\Kosha\settings.json`).
+- Zero-AI workflow upgrades: subsystem auto part-numbering (`numbering.py`), IntelliSense naming & clash guard (`naming.py`), and idle read-only Librarian hygiene scanner (`librarian.py`).
+- Demo data models a student FSAE engineering team (`/Chassis`, `/Suspension`, `/Powertrain`, `/Avionics-PCB`, `/Aero`; quick login `demo`/`demo`, roster `maya`, `rohan`, `elena`, `alex`, `sam`, `machinist`).
+- Runtime naming freeze: Do NOT blindly rename `kosha` runtime identifiers (`/opt/kosha/app/`, `kosha.service`, `kosha.db`, `KOSHA_*`, `C:\Kosha\`, `%APPDATA%\Kosha\`, DPAPI entropy `"Kosha.Client.Token.v1"`, COM ProgId/GUID).
 
-## Docs
+## Core Docs
 
-- [README](https://github.com/kishor-desarda/Kosha/blob/main/README.md): features, two-minute demo, installation, PostgreSQL, notifications, CAD add-ins, FAQ
-- [Documentation index](https://github.com/kishor-desarda/Kosha/blob/main/docs/README.md): all documentation pages
-- [Export format](https://github.com/kishor-desarda/Kosha/blob/main/docs/export-format.md): how to take every record and file out of Kosha
-- [Kosha Desktop](https://github.com/kishor-desarda/Kosha/blob/main/docs/desktop.md): Windows tray program and Explorer commands for Office files, PDFs and images
-- [Directory sign-in](https://github.com/kishor-desarda/Kosha/blob/main/docs/directory-sign-in.md): OAuth2 / OpenID Connect sign-in
-- [AI assistance](https://github.com/kishor-desarda/Kosha/blob/main/docs/ai.md): what is sent, privacy, running fully local
-- [Themes](https://github.com/kishor-desarda/Kosha/blob/main/docs/themes.md): Light, Dark, High contrast
-- [Office add-in](https://github.com/kishor-desarda/Kosha/blob/main/docs/office-addin.md): task pane for Word, Excel and PowerPoint
-- [Architecture decisions](https://github.com/kishor-desarda/Kosha/blob/main/docs/adr): one record per decision
+- [README](README.md): overview, attribution, quick start (`demo`/`demo`), desktop build, deployment summary
+- [Features & Technical Spec](docs/FEATURES_AND_TECHNICAL_SPEC.md): all 40 API modules, 47 migrations, 47 web JS modules, Desktop/SolidWorks bridge, zero-AI upgrades
+- [Deployment Architecture & Hard Rules](docs/DEPLOYMENT_ARCHITECTURE_AND_RULES.md): Azure + Caddy + Google Drive topology, CI/CD rollback, hard LLM/engineer rules, 22-item naming-conflicts registry
+- [Documentation index](docs/README.md): all topic guides and ADRs
+- [VEGAKosha Desktop](docs/desktop.md): WebView2 host, `127.0.0.1:47321` local bridge, 1:1 `C:\Kosha\` mirror
+- [CLAUDE.md](CLAUDE.md): concise contributor and coding-agent notes
 
-## Building add-ins
+## Attribution & Licence
 
-- [Python add-in SDK](https://github.com/kishor-desarda/Kosha/blob/main/sdk/python/README.md): manifest, base classes, safe HTTP, conformance tests
-- [OpenID Connect add-in](https://github.com/kishor-desarda/Kosha/blob/main/addins/oidc/README.md): OAuth2 / OIDC sign-in provider
-- [OpenAI-compatible AI provider](https://github.com/kishor-desarda/Kosha/blob/main/addins/openai-compatible/README.md): AI provider add-in
-
-## Project
-
-- [Contributing](https://github.com/kishor-desarda/Kosha/blob/main/CONTRIBUTING.md): how to contribute; commits signed off under the DCO
-- [Governance](https://github.com/kishor-desarda/Kosha/blob/main/GOVERNANCE.md): how decisions are made
-- [Security](https://github.com/kishor-desarda/Kosha/blob/main/SECURITY.md): reporting vulnerabilities
-- [Trademarks](https://github.com/kishor-desarda/Kosha/blob/main/TRADEMARKS.md): use of the name and logo
-- [Brand](https://github.com/kishor-desarda/Kosha/blob/main/docs/brand/README.md): logo files and colours
-
-## Optional
-
-- [Licence](https://github.com/kishor-desarda/Kosha/blob/main/LICENSE): GNU AGPL-3.0-or-later
-- [Citation](https://github.com/kishor-desarda/Kosha/blob/main/CITATION.cff): how to cite Kosha
+- Upstream project: [Kosha by kishor-desarda](https://github.com/kishor-desarda/Kosha)
+- Licence: [GNU AGPL-3.0-or-later](LICENSE)

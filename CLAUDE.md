@@ -1,58 +1,48 @@
 # VEGAKosha: notes for contributors and coding agents
 
-VEGAKosha is an open-source PLM (AGPL-3.0 core, Apache-2.0 SDK and add-ins, CC BY 4.0 packs).
-Read `README.md` first; the development rules below are the short form of the development guide.
+VEGAKosha is a self-hosted PLM/PDM platform based on **[Kosha](https://github.com/kishor-desarda/Kosha)** by Kishor Desarda (`kishor-desarda`) — AGPL-3.0-or-later core/web, Apache-2.0 SDK and add-ins, CC BY 4.0 packs/docs.
+
+Read `README.md`, `docs/FEATURES_AND_TECHNICAL_SPEC.md`, and **`docs/DEPLOYMENT_ARCHITECTURE_AND_RULES.md`** (especially **Hard Rules** and the **`kosha` vs `VEGAKosha` Naming Conflicts Registry**) before making changes.
 
 ## Layout
 
-- `server/kosha/` Python server (Starlette + SQLite). One module per area (`lifecycle.py`, `boms.py`, `changes.py` ...).
-  - `api/` one module per area; every module is imported automatically (`api/__init__.py`), so a new feature adds a new file.
-  - `migrations/` versioned database changes: add `m<YYYYMMDD>_<HHMM>_<area>_<what>.py` with `SQL = "..."` and/or `def up(conn)`. Never edit a released one; never drop data.
-  - `addins.py` add-in registry and guard; `store.py` content-addressed file store; `backup.py` verified backups.
-- `web/` browser client: plain JavaScript modules, no build step, `h()` helper from `core.js`, colours only through CSS variables in `app.css`.
-- `sdk/python/kosha_sdk` (Apache-2.0) add-in SDK; `sdk/dotnet` shared C# CAD core with NUnit tests.
-- `addins/<name>/` official add-ins, each with `kosha-addin.yaml`.
-- `packs/` industry packs and standard-parts data (YAML/CSV, CC BY 4.0).
+- `server/kosha/` Python server (Starlette + Uvicorn + SQLite WAL, optional PostgreSQL via `pgsql.py`).
+  - `api/` 40 route modules auto-imported by `api/__init__.py`.
+  - `migrations/` 47 versioned append-only database migrations (`m<YYYYMMDD>_<HHMM>_<area>_<what>.py`). **Never edit an already-released migration; never drop data.**
+  - `store.py` SHA-256 content-addressed vault; `replicas.py` cold GDrive blob tiering; `numbering.py` / `naming.py` / `librarian.py` zero-AI workflow upgrades; `headers.py` CSP (`font-src 'self' data:` and `127.0.0.1:47321` local bridge).
+- `web/` zero-bundler ES modules (47 `web/js/*.js` files) + vendored Carbon Web Components v2, AG Grid Community (`Balham`), `Inter`, `JetBrains Mono`, `IBM Plex` in `web/vendor/`.
+- `sdk/python/kosha_sdk` (Apache-2.0) add-in SDK; `sdk/dotnet` shared C# CAD core (`Kosha.Client`, `Kosha.CadCore`) with NUnit tests.
+- `addins/desktop/` .NET 8 WinForms + WebView2 container (`Kosha.Desktop.exe`) + `127.0.0.1:47321` local sync bridge + 1:1 `C:\Kosha\` mirror.
+- `addins/solidworks/` SolidWorks COM add-in (`Kosha.SolidWorks.dll`, high-DPI Task Pane + ribbon).
+- `deploy/student-cloud/` Azure Ubuntu 24.04 deployment scripts (`update.sh` with automatic rollback targeting **`/opt/kosha/app/`**, `kosha.service`, `backup-gdrive.sh`, `restore-from-gdrive.sh`).
+- `.github/workflows/deploy-azure.yml` CI-gated SSH deploy to `https://pdm.teamvega.space`.
 
 ## Commands
 
-```bash
-cd server && pytest -q                    # unit tests
-cd server && python tests/test_api.py     # end-to-end API workflows
-pytest -q sdk/python/tests addins/teams/tests addins/slack/tests addins/telegram/tests addins/oidc/tests addins/openai-compatible/tests
-python scripts/smoke_ui.py                # browser smoke test (Playwright); add new screens to SCREENS
-python scripts/test_office_taskpane.py    # Office task pane (web/office-addin) in test mode and a simulated Word
-ruff check server sdk addins scripts
-python scripts/spdx_headers.py            # every source file needs an SPDX header (--fix adds it)
-node scripts/check_js.mjs                 # syntax of the web client (as ES modules) and the Office pane
-node scripts/test_sha256.mjs              # the web client's SHA-256 for resumable uploads
-python scripts/repo_settings.py --check   # repository description and topics in .github/repository.json (applied by a workflow)
+```powershell
+# JS syntax & SHA-256 checks
+node scripts/check_js.mjs
+node scripts/test_sha256.mjs
+
+# Focused server pytest suites (Windows dev uses py -3.13; CI uses python/pytest)
+cd server
+py -3.13 -m pytest -q tests/test_production_readiness.py tests/test_workflow_upgrades.py tests/test_mirror_continuity.py
+py -3.13 tests/test_api.py
+
+# .NET Core unit tests
+dotnet test sdk/dotnet/Kosha.CadCore.Tests
+dotnet test addins/desktop/Kosha.Desktop.Core.Tests
 ```
 
-Browser tests: VEGAKosha's Content-Security-Policy refuses `eval`, so Playwright's `wait_for_function` fails;
-poll `page.evaluate(...)` instead (see `wait_until` in `scripts/smoke_ui.py`).
+Additional repo checks: `ruff check server sdk addins scripts`, `python scripts/spdx_headers.py`, `python scripts/smoke_ui.py` (CSP forbids `eval` — poll `page.evaluate(...)` instead of `wait_for_function`), `python scripts/test_office_taskpane.py`.
 
-CI (`.github/workflows/ci.yml`) runs all of these plus `dotnet test sdk/dotnet/Kosha.CadCore.Tests` and
-`dotnet test addins/desktop/Kosha.Desktop.Core.Tests`.
+## Hard Rules (Summary)
 
-## Tests
-
-- Unit tests: `server/tests/test_<area>.py` with pytest.
-- End-to-end: use the fixtures `kosha` (empty installation) and `demo_kosha` (student engineering team demo data) from
-  `server/tests/conftest.py`; each test module gets its own server process, data folder and port
-  (`tests/harness.py`: `kosha.client()` signs in as admin, `kosha.add_user(name, role)` adds and signs in a user,
-  `client.call(method, path, body=..., files=..., expect=...)`).
-- Databases: SQLite by default, PostgreSQL with `KOSHA_DATABASE_URL`. Write SQL the SQLite way through `db.*`;
-  `kosha/pgsql.py` translates it (rules and limits in its docstring). With `KOSHA_TEST_DATABASE_URL` set, every
-  e2e server gets its own PostgreSQL database (CI job `postgres`).
-- In this development container run pytest through the wrapper that exposes the system packages:
-  `/tmp/claude-0/-home-claude/820060bb-82fe-5378-951b-69c74aabfd08/scratchpad/tools/pytest.sh` (CI uses plain `pytest`).
-
-## Rules
-
-- **No data loss.** Writes go through `store.put_*` (fsync + atomic move) and `db.tx()`; business records are soft-deleted; every outside call (AI, e-mail) goes through a queue or the add-in guard with a time-out; jobs are idempotent.
-- **Product-agnostic.** No real company, customer, supplier or person names anywhere. Demo data models a fictional student engineering team (`/Chassis`, `/Suspension`, `/Powertrain`, `/Avionics-PCB`, `/Aero`; users `maya`, `rohan`, `elena`, `alex`, `sam`, `machinist`). Nothing vendor-specific in the core: CAD programs, AI providers and notifiers live in add-ins behind interfaces.
-- **Plain words on screen.** Buttons say what they do; every disabled control says why; errors say what happened, whether work is safe, and what to do next.
-- **Every change brings tests** at the right level, and the full suite stays green.
-- **Licences:** SPDX header on every file; only dependencies allowed by the development guide (permissive, or copyleft as separate programs).
+- **Do NOT rename `kosha` runtime identifiers blindly:** Azure repo is `/opt/kosha/app/`, service is `kosha.service`, DB is `kosha.db`, env vars are `KOSHA_*`, local mirror is `C:\Kosha\`, shared auth file is `%APPDATA%\Kosha\settings.json`, DPAPI entropy is `"Kosha.Client.Token.v1"`, COM ProgId/GUID is `Kosha.SolidWorks` / `6B1E2C34-7D0A-4C55-9F3E-2B8A51C7D901`. See `docs/DEPLOYMENT_ARCHITECTURE_AND_RULES.md`.
+- **No data loss:** Writes go through `store.put_*` (`fsync` + atomic move) and `db.tx()`. Business records are soft-deleted. External calls are queued/async with timeouts.
+- **No hidden `.kosha` inside `C:\Kosha\`:** Keep local Desktop state in `%LOCALAPPDATA%\VEGAKosha\`.
+- **Web client rules:** Never add `?v=` query strings to `./core.js` imports. Zero colour literals in `web/js/*.js` or outside CSS custom properties in `web/app.css`. Keep `font-src 'self' data:` and `127.0.0.1:47321` in `server/kosha/headers.py`.
+- **1 GiB RAM production guardrail:** Keep `--workers 1`, `KOSHA_CLAMD_ENABLED=0`, and `MemoryMax=850M`.
+- **Product-agnostic demo data:** Fictional FSAE student engineering team (`/Chassis`, `/Suspension`, `/Powertrain`, `/Avionics-PCB`, `/Aero`; `demo`/`demo`, `maya`, `rohan`, `elena`, `alex`, `sam`, `machinist`).
+- **Licences & attribution:** SPDX header on every file; preserve upstream attribution to `kishor-desarda/Kosha`.
 - **Commits:** Conventional Commits style, signed off (`git commit -s`).
