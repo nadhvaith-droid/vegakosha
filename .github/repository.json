@@ -1,0 +1,9 @@
+{
+  "description": "Open-source PLM/PDM for engineering companies: CAD file revision control, BOMs and change orders. Self-hosted, Python.",
+  "homepage": "",
+  "topics": [
+    "plm", "pdm", "product-lifecycle-management", "product-data-management", "bom", "bill-of-materials",
+    "engineering-change-order", "cad", "solidworks", "dxf",
+    "oidc", "manufacturing", "self-hosted", "python"
+  ]
+}

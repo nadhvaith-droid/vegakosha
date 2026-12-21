@@ -1,0 +1,78 @@
+# SPDX-License-Identifier: Apache-2.0
+"""FreeCAD Macro: Export active Part/Assembly to STEP + STL and check in to Kosha."""
+import json
+import os
+import tempfile
+import urllib.request
+import uuid
+
+
+def export_and_checkin(server_url: str, token: str, folder: str = "Kosha/Chassis"):
+    import FreeCAD  # type: ignore
+    import Import  # type: ignore
+    import Mesh  # type: ignore
+
+    doc = FreeCAD.ActiveDocument
+    if doc is None:
+        raise RuntimeError("Open a FreeCAD document first.")
+
+    shapes = [o for o in doc.Objects if hasattr(o, "Shape") and not o.Shape.isNull()]
+    if not shapes:
+        raise RuntimeError("No solid shapes found in active document.")
+
+    with tempfile.TemporaryDirectory(prefix="kosha-fc-") as tmp:
+        step_path = os.path.join(tmp, f"{doc.Name}.step")
+        stl_path = os.path.join(tmp, f"{doc.Name}.stl")
+        Import.export(shapes, step_path)
+        Mesh.export(shapes, stl_path)
+
+        structure = []
+        for obj in shapes:
+            structure.append({
+                "file": f"{obj.Label}.step",
+                "configuration": "Default",
+                "description": obj.Label,
+                "qty": 1,
+                "virtual": False,
+            })
+
+        boundary = uuid.uuid4().hex
+        body = bytearray()
+        for k, v in (
+            ("folder", folder),
+            ("comment", "Checked in from FreeCAD Kosha bridge"),
+            ("source", f"FreeCAD {'.'.join(FreeCAD.Version()[:2])}"),
+            ("props", json.dumps({"Description": doc.Label or doc.Name})),
+            ("structure", json.dumps(structure)),
+        ):
+            body.extend(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode("utf-8"))
+
+        for field, path in (("file", step_path), ("mesh", stl_path)):
+            fn = os.path.basename(path)
+            body.extend(
+                f"--{boundary}\r\nContent-Disposition: form-data; name=\"{field}\"; filename=\"{fn}\"\r\n"
+                f"Content-Type: application/octet-stream\r\n\r\n".encode("utf-8")
+            )
+            body.extend(open(path, "rb").read())
+            body.extend(b"\r\n")
+        body.extend(f"--{boundary}--\r\n".encode("utf-8"))
+
+        req = urllib.request.Request(
+            f"{server_url.rstrip('/')}/api/addin/checkin",
+            data=bytes(body),
+            method="POST",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": f"multipart/form-data; boundary={boundary}",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.loads(r.read().decode("utf-8"))
+
+
+if __name__ == "__main__":
+    srv = os.environ.get("KOSHA_URL", "http://localhost:8080")
+    tok = os.environ.get("KOSHA_TOKEN", "")
+    fld = os.environ.get("KOSHA_FOLDER", "Kosha/Chassis")
+    if tok:
+        print(export_and_checkin(srv, tok, fld))

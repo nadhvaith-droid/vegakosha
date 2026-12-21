@@ -1,0 +1,62 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kosha-plm"
+description = "Kosha: open-source product lifecycle management (PLM) for engineering companies"
+license = { text = "AGPL-3.0-or-later" }
+requires-python = ">=3.10"
+authors = [{ name = "Kosha contributors" }]
+dynamic = ["version"]
+keywords = ["plm", "pdm", "product lifecycle management", "product data management", "bom", "bill of materials",
+            "engineering change order", "cad", "solidworks", "dwg", "dxf", "revision control"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Web Environment",
+  "Framework :: AsyncIO",
+  "Intended Audience :: Manufacturing",
+  "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Topic :: Scientific/Engineering :: Computer Aided Design (CAD)",
+  "Topic :: Office/Business",
+]
+dependencies = [
+  "starlette>=0.37",
+  "uvicorn>=0.29",
+  "python-multipart>=0.0.9",
+  "PyJWT>=2.8",
+  "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+full = ["openpyxl>=3.1", "pypdfium2>=4.0", "numpy>=1.24", "cryptography>=41"]
+postgres = ["psycopg[binary]>=3.1"]   # KOSHA_DATABASE_URL=postgresql://...
+dev = ["openpyxl>=3.1", "pytest>=8", "ruff>=0.5"]
+
+[project.scripts]
+kosha = "kosha.__main__:main"
+
+[project.urls]
+Homepage = "https://github.com/kishor-desarda/Kosha"
+Documentation = "https://github.com/kishor-desarda/Kosha/tree/main/docs"
+Issues = "https://github.com/kishor-desarda/Kosha/issues"
+
+[tool.setuptools.dynamic]
+version = { attr = "kosha.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["kosha*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = ["E501", "E741", "E731"]

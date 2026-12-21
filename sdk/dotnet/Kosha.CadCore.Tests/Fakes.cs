@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: Apache-2.0
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using Kosha.Client;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+
+namespace Kosha.CadCore.Tests
+{
+    /// <summary>A CAD program in memory: documents are real files in a temporary workspace.</summary>
+    public sealed class FakeCadHost : ICadHost
+    {
+        public readonly Dictionary<string, Dictionary<string, string>> Props = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, List<CadDocument>> References = new Dictionary<string, List<CadDocument>>(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, string> Configs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public readonly Dictionary<string, List<CadComponent>> Structures = new Dictionary<string, List<CadComponent>>(StringComparer.OrdinalIgnoreCase);
+        public readonly HashSet<string> Unsaved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public readonly List<string> Log = new List<string>();
+        public CadDocument Active { get; set; }
+
+        public string ProgramName => "FakeCAD 1.0";
+        public CadTheme Theme => CadTheme.Light;
+        public CadDocument ActiveDocument => Active;
+
+        public CadDocument Add(string path, CadDocumentKind kind, string content = "content", Dictionary<string, string> props = null)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllText(path, content);
+            Props[path] = props ?? new Dictionary<string, string>();
+            return new CadDocument(path, Path.GetFileName(path), kind, null);
+        }
+
+        public IDictionary<string, string> ReadProperties(CadDocument doc) =>
+            Props.TryGetValue(doc.Path, out var p) ? new Dictionary<string, string>(p) : new Dictionary<string, string>();
+
+        public void WriteProperty(CadDocument doc, string name, string value)
+        {
+            Props[doc.Path][name] = value;
+            Unsaved.Add(doc.Path);
+        }
+
+        public string ActiveConfiguration(CadDocument doc) =>
+            Configs.TryGetValue(doc.Path, out var c) ? c : "Default";
+        public string ReadMaterial(CadDocument doc) => Props[doc.Path].TryGetValue("Material", out var m) ? m : "";
+        public CadPhysical ReadPhysical(CadDocument doc) =>
+            new CadPhysical { MassKg = 1.5, VolumeMm3 = 190000, AreaMm2 = 22000, BoxMm = new double[] { 220, 120, 80 } };
+
+        public IList<CadComponent> ReadStructure(CadDocument doc) =>
+            Structures.TryGetValue(doc.Path, out var st) ? st :
+            (References.TryGetValue(doc.Path, out var refs) ? refs : new List<CadDocument>())
+            .Select(r => new CadComponent { Path = r.Path, Properties = Props[r.Path], Quantity = 2 }).ToList();
+
+        public IList<CadDocument> ReferencedDocumentsDeepestFirst(CadDocument doc) =>
+            References.TryGetValue(doc.Path, out var refs) ? refs : new List<CadDocument>();
+
+        public bool HasUnsavedChanges(CadDocument doc) => Unsaved.Contains(doc.Path);
+
+        public bool Save(CadDocument doc)
+        {
+            Log.Add("save " + doc.FileName);
+            Unsaved.Remove(doc.Path);
+            return true;
+        }
+
+        public byte[] ExportPreviewPng(CadDocument doc) => new byte[] { 0x89, 0x50, 0x4E, 0x47 };
+        public byte[] ExportMeshStl(CadDocument doc) => Encoding.ASCII.GetBytes("solid x\nendsolid x\n");
+        public byte[] ReadFileBytes(CadDocument doc) => File.ReadAllBytes(doc.Path);
+
+        public void Close(CadDocument doc) => Log.Add("close " + doc.FileName);
+
+        public CadDocument Open(string path, CadDocumentKind kind)
+        {
+            Log.Add("open " + Path.GetFileName(path));
+            Active = new CadDocument(path, Path.GetFileName(path), kind, null);
+            return Active;
+        }
+
+        public bool ReplaceReferencedDocument(string parentPath, string oldChildPath, string newChildPath)
+        {
+            Log.Add($"replace-ref {Path.GetFileName(parentPath)}: {Path.GetFileName(oldChildPath)} -> {Path.GetFileName(newChildPath)}");
+            return true;
+        }
+
+        public bool RenameDocument(CadDocument doc, string newName)
+        {
+            Log.Add($"rename {doc.FileName} -> {newName}");
+            return true;
+        }
+    }
+
+    public sealed class YesPrompts : IUserPrompts
+    {
+        public readonly List<string> Asked = new List<string>();
+        public bool Answer { get; set; } = true;
+        public bool Confirm(string title, string message) { Asked.Add(title); return Answer; }
+    }
+
+    /// <summary>The add-in endpoints of the Kosha server, in memory, following the server's real replies.</summary>
+    public sealed class FakeKoshaServer : HttpMessageHandler
+    {
+        public sealed class Doc
+        {
+            public int Id; public string Folder; public string FileName; public string Revision = "A"; public int Version = 1;
+            public int? CheckedOutBy; public string LockReason = ""; public string LockMachine = "";
+            public byte[] Content; public Dictionary<int, byte[]> VersionBytes = new Dictionary<int, byte[]>();
+            public string State = "in_work"; public JObject Props; public JToken Structure;
+            public string Source; public int LocalVersion; public bool BackupPending;
+        }
+
+        public readonly List<Doc> Docs = new List<Doc>();
+        public readonly List<string> Calls = new List<string>();
+        public int UserId = 7;
+        public bool Offline;
+        int nextNumber = 1;
+
+        /// <summary>Folder path ("Kosha/Products/Mixers", any case) → id; the root "Kosha" is 1, like on a fresh server.</summary>
+        readonly Dictionary<string, int> folderIds = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase) { ["Kosha"] = 1 };
+
+        public Doc Find(string folder, string name) =>
+            Docs.FirstOrDefault(d => string.Equals(d.Folder, folder, StringComparison.OrdinalIgnoreCase) &&
+                                     string.Equals(d.FileName, name, StringComparison.OrdinalIgnoreCase));
+
+        static string Sha(byte[] b) => KoshaApiClient.Sha256(b);
+
+        /// <summary>Id of a folder path, creating it (and its parents) like the server's check-in does.</summary>
+        public int FolderId(string path)
+        {
+            var parts = (path ?? "").Split(new[] { '/', '\\' }, StringSplitOptions.RemoveEmptyEntries).ToList();
+            if (parts.Count == 0 || !string.Equals(parts[0], "Kosha", StringComparison.OrdinalIgnoreCase)) parts.Insert(0, "Kosha");
+            int id = 1;
+            for (int i = 1; i <= parts.Count; i++)
+            {
+                string key = string.Join("/", parts.Take(i));
+                if (!folderIds.TryGetValue(key, out id)) folderIds[key] = id = folderIds.Count + 1;
+            }
+            return id;
+        }
+
+        JObject Folders()
+        {
+            var list = folderIds.Select(kv =>
+            {
+                int cut = kv.Key.LastIndexOf('/');
+                return new { id = kv.Value, parent_id = cut < 0 ? (int?)null : folderIds[kv.Key.Substring(0, cut)], name = kv.Key.Substring(cut + 1) };
+            });
+            return JObject.FromObject(new { folders = list.ToList() });
+        }
+
+        JObject Summary(Doc d) => JObject.FromObject(new
+        {
+            exists = true, id = d.Id, folder_id = FolderId(d.Folder), filename = d.FileName, revision = d.Revision, version = d.Version, state = d.State,
+            state_label = d.State == "released" ? "Released" : "In work", checked_out_by = d.CheckedOutBy,
+            checked_out_name = d.CheckedOutBy == null ? null : d.CheckedOutBy == UserId ? "Asha Menon" : "Daniel Okafor",
+            locked_by = d.CheckedOutBy, locked_by_name = d.CheckedOutBy == null ? null : d.CheckedOutBy == UserId ? "Asha Menon" : "Daniel Okafor",
+            lock_reason = d.LockReason ?? "", machine_name = d.LockMachine ?? "",
+            latest_version_id = d.Id * 100 + d.Version,
+            local_cache = d.LocalVersion > 0 || d.BackupPending ? new
+            {
+                file_version_id = d.Id * 100 + (d.LocalVersion > 0 ? d.LocalVersion : d.Version),
+                local_version = d.LocalVersion > 0 ? d.LocalVersion : d.Version,
+                server_version_id = d.Id * 100 + d.Version,
+                server_version = d.Version,
+                stale = d.LocalVersion > 0 && d.LocalVersion != d.Version,
+                stale_label = d.LocalVersion > 0 && d.LocalVersion != d.Version ? $"Stale Local File (Local: v{d.LocalVersion} | Server: v{d.Version})" : "",
+                backup_pending = d.BackupPending,
+            } : null,
+            latest_sha = Sha(d.Content),
+            actions = new Dictionary<string, object>
+            {
+                ["checkout"] = d.CheckedOutBy == null ? (object)new { ok = true } : new { ok = false, why = "Checked out by someone else." },
+                ["force_undo_checkout"] = d.CheckedOutBy != null && d.CheckedOutBy != UserId ? (object)new { ok = true } : new { ok = false, why = "" },
+            },
+        });
+
+        static HttpResponseMessage Json(object o, HttpStatusCode code = HttpStatusCode.OK) =>
+            new HttpResponseMessage(code) { Content = new StringContent(JsonConvert.SerializeObject(o), Encoding.UTF8, "application/json") };
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage req, CancellationToken ct)
+        {
+            if (Offline) throw new HttpRequestException("No route to host");
+            string path = req.RequestUri.AbsolutePath;
+            Calls.Add(req.Method + " " + path);
+            if (path == "/api/auth/login")
+            {
+                var b = JObject.Parse(await req.Content.ReadAsStringAsync());
+                if ((string)b["password"] != "right") return Json(new { error = "Wrong user name or password.", code = "bad_login" }, HttpStatusCode.BadRequest);
+                return Json(new { token = "tok-123", user = new { id = UserId, username = (string)b["username"], full_name = "Asha Menon", role = "engineer" } });
+            }
+            if (req.Headers.Authorization?.Parameter != "tok-123") return Json(new { error = "Please sign in.", code = "unauthorized" }, HttpStatusCode.Unauthorized);
+            var q = System.Web.HttpUtility.ParseQueryString(req.RequestUri.Query);
+            switch (path)
+            {
+                case "/api/auth/me":
+                    return Json(new { user = new { id = UserId, username = "asha", full_name = "Asha Menon", role = "engineer" } });
+                case "/api/addin/status":
+                    var d = Find(q["folder"], q["filename"]);
+                    return d == null ? Json(new { exists = false }) : Json(Summary(d));
+                case "/api/addin/checkout":
+                {
+                    var b = JObject.Parse(await req.Content.ReadAsStringAsync());
+                    var doc = Find((string)b["folder"], (string)b["filename"]);
+                    if (doc == null) return Json(new { error = "This file is not in Kosha yet.", code = "not_found" }, HttpStatusCode.NotFound);
+                    if (doc.CheckedOutBy != null) return Json(new { error = "Already checked out.", code = "conflict" }, HttpStatusCode.Conflict);
+                    doc.CheckedOutBy = UserId;
+                    doc.LockReason = (string)b["lock_reason"] ?? "";
+                    doc.LockMachine = (string)b["machine_name"] ?? (req.Headers.Contains("X-Kosha-Machine") ? req.Headers.GetValues("X-Kosha-Machine").FirstOrDefault() : "") ?? "";
+                    return Json(Summary(doc));
+                }
+                case "/api/addin/checkin":
+                {
+                    var form = await ReadForm(req);
+                    var folder = form["folder"].Text;
+                    var name = form["file"].FileName;
+                    var doc = Find(folder, name);
+                    if (doc != null && doc.CheckedOutBy != UserId)
+                        return Json(new { error = "Check the file out first.", code = "conflict" }, HttpStatusCode.Conflict);
+                    var props = JObject.Parse(form["props"].Text);
+                    // like the server: the same content without properties, preview or mesh makes no new version
+                    bool unchanged = doc != null && Sha(doc.Content) == Sha(form["file"].Bytes) && props.Count == 0 &&
+                                     !form.ContainsKey("preview") && !form.ContainsKey("mesh");
+                    if (doc == null) { doc = new Doc { Id = Docs.Count + 1, Folder = folder, FileName = name }; Docs.Add(doc); }
+                    else if (!unchanged) doc.Version++;
+                    doc.Content = form["file"].Bytes;
+                    doc.VersionBytes[doc.Version] = form["file"].Bytes;
+                    doc.LocalVersion = doc.Version;
+                    doc.Props = props;
+                    doc.Source = form["source"].Text;
+                    doc.Structure = form.ContainsKey("structure") ? JToken.Parse(form["structure"].Text) : null;
+                    doc.CheckedOutBy = form["keep_checked_out"].Text == "1" ? (int?)UserId : null;
+                    if (doc.CheckedOutBy == null) { doc.LockReason = ""; doc.LockMachine = ""; }
+                    var s = Summary(doc);
+                    if (doc.Structure != null) s["bom"] = JObject.FromObject(new { id = 1 });
+                    return Json(s);
+                }
+                case "/api/numbering/next":
+                    return Json(new { part_number = "MX-100-" + (nextNumber++).ToString("000") });
+                case "/api/folders":
+                    return Json(Folders());
+                case "/api/documents":
+                    return Json(new { documents = Docs.Where(x => q["checked_out"] != "me" || x.CheckedOutBy == UserId).Select(Summary).ToList() });
+                case "/api/addin/similar":
+                    return Json(new { similar = new[] { new { id = 1, part_number = "STD-BH-2208", description = "BEARING HOUSING", score = 0.93 } } });
+                case "/api/libraries/sync-manifest":
+                {
+                    string prefix = "Kosha/" + (string.IsNullOrWhiteSpace(q["folder"]) ? "Libraries/KiCad" : q["folder"]).Trim('/');
+                    var libFiles = Docs
+                        .Where(x => x.Folder != null && (string.Equals(x.Folder, prefix, StringComparison.OrdinalIgnoreCase) ||
+                                                         x.Folder.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase)))
+                        .Select(x => new
+                        {
+                            document_id = x.Id,
+                            version_id = x.Id * 100 + x.Version,
+                            version = x.Version,
+                            revision = x.Revision,
+                            filename = x.FileName,
+                            rel_path = x.FileName,
+                            folder_rel = x.Folder.Substring("Kosha/".Length),
+                            blob_sha = Sha(x.Content),
+                            size = x.Content.Length,
+                        }).ToList();
+                    return Json(new { folder_path = prefix.Substring("Kosha/".Length), read_only = true, files = libFiles });
+                }
+            }
+            if (path.StartsWith("/api/documents/") && path.EndsWith("/undo-checkout"))
+            {
+                var doc = Docs.First(x => x.Id == int.Parse(path.Split('/')[3]));
+                var b = req.Content != null ? JObject.Parse(await req.Content.ReadAsStringAsync()) : new JObject();
+                bool keepBackup = b["keep_local_backup"] == null || (bool)b["keep_local_backup"];
+                if (doc.CheckedOutBy != null && doc.CheckedOutBy != UserId && keepBackup) doc.BackupPending = true;
+                doc.CheckedOutBy = null;
+                doc.LockReason = "";
+                doc.LockMachine = "";
+                return Json(Summary(doc));
+            }
+            if (path.StartsWith("/api/documents/") && path.EndsWith("/local-version"))
+            {
+                var doc = Docs.First(x => x.Id == int.Parse(path.Split('/')[3]));
+                var b = JObject.Parse(await req.Content.ReadAsStringAsync());
+                if (b["version"] != null) doc.LocalVersion = (int)b["version"];
+                if (b["backup_pending"] != null) doc.BackupPending = (bool)b["backup_pending"];
+                return Json(new { local_cache = Summary(doc)["local_cache"] });
+            }
+            if (path.StartsWith("/api/documents/") && path.EndsWith("/file"))
+            {
+                var doc = Docs.First(x => x.Id == int.Parse(path.Split('/')[3]));
+                int? reqVer = int.TryParse(q["version"], out var pv) ? (int?)pv : null;
+                if (q["track"] == "1") doc.LocalVersion = reqVer ?? doc.Version;
+                byte[] bytes = reqVer.HasValue && doc.VersionBytes.TryGetValue(reqVer.Value, out var vb) ? vb : doc.Content;
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
+            }
+            return Json(new { error = "Not found", code = "not_found" }, HttpStatusCode.NotFound);
+        }
+
+        public sealed class Part { public string Text; public byte[] Bytes; public string FileName; }
+
+        static async Task<Dictionary<string, Part>> ReadForm(HttpRequestMessage req)
+        {
+            var parts = new Dictionary<string, Part>();
+            var multipart = (MultipartFormDataContent)req.Content;
+            foreach (var c in multipart)
+            {
+                var cd = c.Headers.ContentDisposition;
+                string name = cd.Name.Trim('"');
+                var bytes = await c.ReadAsByteArrayAsync();
+                parts[name] = new Part { Bytes = bytes, Text = Encoding.UTF8.GetString(bytes), FileName = cd.FileName?.Trim('"') };
+            }
+            return parts;
+        }
+    }
+}

@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Systemd unit for VEGAKosha on Azure Ubuntu 24.04 LTS (1 GiB RAM + 2 GB swap).
+# Copy to /etc/systemd/system/kosha.service && sudo systemctl enable --now kosha
+
+[Unit]
+Description=VEGAKosha PLM Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kosha
+Group=kosha
+WorkingDirectory=/opt/kosha/server
+EnvironmentFile=/etc/kosha/kosha.env
+ExecStart=/opt/kosha/venv/bin/uvicorn kosha.app:app --host 127.0.0.1 --port 8080 --workers 1 --proxy-headers --forwarded-allow-ips=127.0.0.1 --limit-concurrency 120 --timeout-keep-alive 30
+Restart=on-failure
+RestartSec=5
+
+# Hardening & low-RAM guardrails
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+ReadWritePaths=/var/lib/kosha
+MemoryMax=850M
+MemorySwapMax=1536M
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Copy to /etc/systemd/system/kosha-backup.timer && sudo systemctl enable --now kosha-backup.timer
+
+[Unit]
+Description=Run VEGAKosha Google Drive Backup Every 2 Hours
+
+[Timer]
+OnCalendar=00/2:00:00
+RandomizedDelaySec=120
+Persistent=true
+
+[Install]
+WantedBy=timers.target

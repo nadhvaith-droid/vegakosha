@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: Apache-2.0
+"""The Notifier contract and events, with an in-memory stand-in."""
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from kosha_sdk import AddinContext, Health  # noqa: E402
+from kosha_sdk.cli import main  # noqa: E402
+from kosha_sdk.events import EVENTS, on_event  # noqa: E402
+from kosha_sdk.notify import Notice, Notifier, NotifyError, Recipient  # noqa: E402
+from kosha_sdk.testing import check_manifest, check_notifier, sample_notice  # noqa: E402
+
+
+def ctx():
+    return AddinContext("com.example.memory")
+
+
+# ------------------------------------------------------------------ notifier
+
+class MemoryNotifier(Notifier):
+    def __init__(self, ctx, fail=False):
+        super().__init__(ctx)
+        self.sent: list[Notice] = []
+        self.fail = fail
+
+    def health(self):
+        return Health.up("ok")
+
+    def send(self, notice):
+        if self.fail:
+            raise NotifyError("The channel said no.")
+        self.sent.append(notice)
+
+
+def test_notice_text_and_html_are_safe():
+    n = sample_notice()
+    text = n.text()
+    assert n.title in text and "For: Daniel Okafor" in text and "Open in Kosha: https://plm.example.com/#/change/1" in text
+    page = n.html()
+    assert "&lt;needs&gt;" in page and "<needs>" not in page and "&amp; a check" in page
+    assert '<a href="https://plm.example.com/#/change/1">' in page and "<br>" in page
+
+
+def test_notice_helpers():
+    n = Notice("T", body="abcdef", severity="loud", recipients=(Recipient("A"), Recipient("")))
+    assert n.severity == "info"                       # unknown severities fall back to info
+    assert n.for_line() == "For: A"
+    assert n.short_body(4) == "abc…" and n.short_body(10) == "abcdef"
+    assert "Open in Kosha" not in n.text() and "<a " not in n.html()
+
+
+def test_notifier_conformance():
+    good = MemoryNotifier(ctx())
+    assert check_notifier(good) == []
+    assert len(good.sent) == 3 and good.sent[0].key == good.sent[1].key
+    problems = check_notifier(MemoryNotifier(ctx(), fail=True))
+    assert problems and "refused" in problems[0]
+
+
+def test_new_events_are_known():
+    assert "change.submitted" in EVENTS and "bom.released" in EVENTS
+    on_event("bom.released")(lambda c, e: None)
+
+
+def test_notifier_template_creates_a_valid_addin(tmp_path):
+    assert main(["new", "notifier", "team-chat", "--publisher", "com.example", "--dest", str(tmp_path)]) == 0
+    folder = tmp_path / "team-chat"
+    assert check_manifest(folder) == []
+    sys.path.insert(0, str(folder))
+    try:
+        from team_chat.notifier import Notifier as Generated
+        n = Generated(AddinContext("com.example.team-chat", settings={}))
+        assert not n.health().ok
+        with pytest.raises(NotifyError, match="not set"):
+            n.send(sample_notice())
+    finally:
+        sys.path.remove(str(folder))

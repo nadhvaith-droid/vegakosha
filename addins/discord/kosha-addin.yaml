@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+id: org.kosha.discord
+name: Discord subsystem notifier
+version: 0.5.0
+publisher: Kosha project
+licence: Apache-2.0
+kosha: ">=0.5,<2.0"
+kind: [notifier]
+description: >
+  Routes Kosha review pins, releases, and notifications to per-subsystem Discord webhooks
+  (e.g. /Avionics -> #avionics-pdm, /Suspension -> #mech-reviews) with 3D/PCB preview thumbnails
+  and direct links to pins or released STEP/Gerber downloads.
+help: >
+  Create Incoming Webhooks in Discord Channel Settings -> Integrations. Paste a fallback webhook URL
+  and optionally a JSON map of subsystem folder prefixes to channel webhook URLs.
+entry_points:
+  server: kosha_discord.notifier:DiscordNotifier
+permissions: [notify:send]
+events: []
+settings:
+  webhook_url:      {type: secret, required: true, label: Default webhook URL, hint: "Fallback Discord webhook (https://discord.com/api/webhooks/...)"}
+  subsystem_routes: {type: string, default: "{}", label: Per-subsystem webhook routes (JSON), hint: "e.g. {\"/Avionics\": \"https://discord.com/api/webhooks/...\", \"/Suspension\": \"https://...\"}"}
+  public_base_url: {type: url, default: "", label: Public Kosha URL (for preview thumbnails), hint: "Optional override for link base URL"}
+  verify_tls:      {type: bool, default: true, label: Verify HTTPS certificate}
+  timeout_s:       {type: int, default: 15, label: Time-out (seconds)}

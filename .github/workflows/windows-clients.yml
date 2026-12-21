@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+name: Windows Clients & SolidWorks Installer
+
+on:
+  push:
+    branches: [main, "wip/**"]
+    paths:
+      - "sdk/dotnet/**"
+      - "addins/desktop/**"
+      - "addins/solidworks/**"
+      - "deploy/windows/kosha-student-setup.iss"
+      - ".github/workflows/windows-clients.yml"
+  pull_request:
+    paths:
+      - "sdk/dotnet/**"
+      - "addins/desktop/**"
+      - "addins/solidworks/**"
+      - "deploy/windows/kosha-student-setup.iss"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-build:
+    name: Build .NET SDK, SolidWorks Add-in & Installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Run .NET Core & Desktop unit tests
+        run: |
+          dotnet test sdk/dotnet/Kosha.CadCore.Tests/Kosha.CadCore.Tests.csproj -c Release --nologo
+          dotnet test addins/desktop/Kosha.Desktop.Core.Tests/Kosha.Desktop.Core.Tests.csproj -c Release --nologo
+
+      - name: Publish Kosha Desktop (win-x64)
+        run: |
+          dotnet publish addins/desktop/Kosha.Desktop/Kosha.Desktop.csproj -c Release -r win-x64 --self-contained false -o artifacts/Kosha.Desktop
+
+      - name: Build SolidWorks Add-in (net48 x64, InteropStubs)
+        run: |
+          dotnet build addins/solidworks/Kosha.SolidWorks/Kosha.SolidWorks.csproj -c Release -p:UseInteropStubs=true --nologo -o artifacts/Kosha.SolidWorks
+
+      - name: Build InnoSetup Single-Click Student Installer
+        shell: cmd
+        run: |
+          where iscc >nul 2>&1 || choco install innosetup -y --no-progress
+          iscc deploy\windows\kosha-student-setup.iss
+
+      - name: Upload Student Windows Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: kosha-student-clients-windows
+          path: |
+            artifacts/Kosha-Student-Setup-*.exe
+            artifacts/Kosha.SolidWorks/Kosha.SolidWorks.dll

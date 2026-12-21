@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: Apache-2.0
+id: org.kosha.oauth-google
+name: Google Workspace OAuth2 sign-in
+version: 0.5.0
+publisher: Kosha project
+licence: Apache-2.0
+kosha: ">=0.5,<2.0"
+kind: [sign-in]
+description: >
+  Sign in with Google Workspace or university Google accounts with domain allowlisting
+  (e.g. *@youruniversity.edu) and automatic engineering onboarding.
+help: >
+  Create an OAuth 2.0 Web Application client in Google Cloud Console and paste the callback URL
+  under Authorized redirect URIs. Configure allowed_domains (e.g. *@youruniversity.edu) to limit access.
+entry_points:
+  server: kosha_oauth_google.provider:GoogleOAuthProvider
+permissions: [users:sign-in]
+events: []
+settings:
+  client_id:       {type: string, required: true, label: Client ID}
+  client_secret:   {type: secret, required: true, label: Client secret}
+  allowed_domains: {type: string, default: "", label: Allowed email domains, hint: "Comma-separated domains or patterns, e.g. *@youruniversity.edu"}
+  label:           {type: string, default: "Google", label: "Button text: Sign in with …"}
+  verify_tls:      {type: bool, default: true, label: Verify HTTPS certificate}
+  timeout_s:       {type: int, default: 10, label: Time-out (seconds)}

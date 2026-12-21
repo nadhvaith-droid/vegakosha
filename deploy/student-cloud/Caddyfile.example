@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Caddy reverse proxy for VEGAKosha on Azure Ubuntu 24.04 LTS.
+# Copy to /etc/caddy/Caddyfile and run: sudo systemctl reload caddy
+
+pdm.teamvega.space {
+	encode zstd gzip
+
+	# Generous CAD assembly & fabrication archive upload ceiling
+	request_body {
+		max_size 2GB
+	}
+
+	# Unbuffered SSE stream for real-time VEGAKosha Desktop & Explorer updates
+	handle /api/events/stream* {
+		reverse_proxy 127.0.0.1:8080 {
+			flush_interval -1
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:8080 {
+			header_up X-Real-IP {remote_host}
+			transport http {
+				read_timeout 300s
+				write_timeout 300s
+			}
+		}
+	}
+}

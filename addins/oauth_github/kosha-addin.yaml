@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+id: org.kosha.oauth-github
+name: GitHub OAuth2 sign-in
+version: 0.5.0
+publisher: Kosha project
+licence: Apache-2.0
+kosha: ">=0.5,<2.0"
+kind: [sign-in]
+description: >
+  Sign in with GitHub with optional email domain allowlisting (*@youruniversity.edu) and/or GitHub
+  organization allowlisting for student engineering teams.
+help: >
+  Register an OAuth App under GitHub Developer Settings and set the Authorization callback URL to Kosha's
+  callback URL. Optionally restrict access by verified email domain or GitHub organization slug.
+entry_points:
+  server: kosha_oauth_github.provider:GitHubOAuthProvider
+permissions: [users:sign-in]
+events: []
+settings:
+  client_id:       {type: string, required: true, label: Client ID}
+  client_secret:   {type: secret, required: true, label: Client secret}
+  allowed_domains: {type: string, default: "", label: Allowed email domains, hint: "Comma-separated domains or patterns, e.g. *@youruniversity.edu"}
+  allowed_orgs:    {type: string, default: "", label: Allowed GitHub organizations, hint: "Optional comma-separated GitHub org slugs"}
+  label:           {type: string, default: "GitHub", label: "Button text: Sign in with …"}
+  verify_tls:      {type: bool, default: true, label: Verify HTTPS certificate}
+  timeout_s:       {type: int, default: 10, label: Time-out (seconds)}

@@ -1,0 +1,14 @@
+{
+  "name": "VEGAKosha PLM",
+  "short_name": "VEGAKosha",
+  "description": "Engineering product lifecycle management for drawings, CAD, ECAD, BOMs and change orders.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F4F4F4",
+  "theme_color": "#9B1D77",
+  "icons": [
+    { "src": "/static/brand/kosha-icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/static/brand/kosha-icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/static/brand/maskable-icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
