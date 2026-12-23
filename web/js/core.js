@@ -363,11 +363,12 @@ export async function downloadDoc(id, version, extra = '') {
 export function logout(expired) {
   // end the session on the server too, so the token can't be used again
   if (!expired && S.token) fetch('/api/auth/logout', { method: 'POST', keepalive: true, headers: { Authorization: `Bearer ${S.token}` } }).catch(() => {});
-  if (!expired) fetch('http://127.0.0.1:47321/auth/signout', { method: 'POST', mode: 'cors', keepalive: true }).catch(() => {});
+  fetch('http://127.0.0.1:47321/auth/signout', { method: 'POST', mode: 'cors', keepalive: true }).catch(() => {});
   S.token = ''; S.user = null;
   if (window.koshaLive) { window.koshaLive.close(); window.koshaLive = null; }   // the live updates connection
   localStorage.removeItem('kosha.token');
   if (expired) sessionStorage.setItem('kosha.expired', '1');
+  else sessionStorage.setItem('kosha.signed_out', '1');
   location.hash = '#/login';
 }
 

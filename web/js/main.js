@@ -78,6 +78,8 @@ let shell = null;
 let cleanup = null;
 let routeSeq = 0;
 let currentKey = 'home';
+const rejectedDesktopTokens = new Set();
+let lastDesktopToken = '';
 
 // Every view mounts inside the app shell.
 
@@ -276,6 +278,8 @@ function changePassword() {
 function signedIn(r) {
   S.token = r.token; S.user = r.user;
   S.defaultTheme = r.default_theme || 'system';
+  rejectedDesktopTokens.delete(r.token);
+  sessionStorage.removeItem('kosha.signed_out');
   applyTheme(currentTheme());
   localStorage.setItem('kosha.token', r.token);
   syncAuthToDesktop(r.user?.username, r.token);
@@ -390,23 +394,37 @@ async function route() {
   }
   // changing the hash routes again and draws the sign-in form then; drawing it here as well made it appear twice,
   // and what someone typed into the first one was lost
-  if (!S.token) {
+  if (!S.token && !sessionStorage.getItem('kosha.signed_out')) {
     const desktopAuth = await fetchDesktopAuth();
-    if (desktopAuth && desktopAuth.token) {
+    if (desktopAuth && desktopAuth.token && !rejectedDesktopTokens.has(desktopAuth.token)) {
       S.token = desktopAuth.token;
+      lastDesktopToken = desktopAuth.token;
       localStorage.setItem('kosha.token', desktopAuth.token);
     }
   }
   if (!S.token) { document.getElementById('tour')?.remove(); if (hash !== '#/login') location.hash = '#/login'; else renderLogin(); return; }
   if (hash === '#/login') { location.hash = homeRoute(); return; }
   if (!S.user) {
+    const tokenUsed = S.token;
     try {
       const me = await get('/api/auth/me');
       S.user = me.user;
       S.defaultTheme = me.default_theme || 'system';
       applyTheme(currentTheme());    // the account's choice wins over the one remembered in this browser
       syncAuthToDesktop(S.user?.username, S.token);
-    } catch (e) { return; }
+    } catch (e) {
+      if (tokenUsed) {
+        rejectedDesktopTokens.add(tokenUsed);
+        if (tokenUsed === lastDesktopToken) {
+          fetch('http://127.0.0.1:47321/auth/signout', { method: 'POST', mode: 'cors', keepalive: true }).catch(() => {});
+        }
+      }
+      if (!S.token) {
+        if (location.hash === '#/login') renderLogin();
+        else location.hash = '#/login';
+      }
+      return;
+    }
   }
   await ensureShell();
   startLive();
