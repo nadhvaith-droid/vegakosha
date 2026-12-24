@@ -1077,22 +1077,161 @@ export async function renderProject(container, [id], _p, { setTitle }) {
     const item = eng ? itemPicker('pp-item') : null;
     const libRoot = h('div');
     if (lib) lib.stop();
+
+    const gates = p.stage_gates || [];
+    const curIdx = gates.findIndex(g => g.toLowerCase() === (p.stage_gate || '').toLowerCase());
+    const gateBar = gates.length ? h('div', { class: 'row wrap', style: { gap: '4px', marginTop: '8px' } },
+      gates.map((g, i) => {
+        const cls = i === curIdx ? 'btn sm primary' : 'btn sm ghost';
+        return h('button', {
+          class: cls,
+          disabled: !eng,
+          title: `Move project stage gate to ${g}`,
+          onclick: async () => {
+            try { await patch(`/api/projects/${p.id}`, { stage_gate: g }); toast(`Stage gate: ${g}`, 'ok'); load(); } catch (e) { fail(e); }
+          },
+        }, `${i + 1}. ${g}`);
+      })) : null;
+
+    const cl = p.closeout || { all_ok: false, checks: [] };
+    const closeoutPanel = h('section', { class: 'panel', style: { marginBottom: '16px' } },
+      h('div', { class: 'panel-h' },
+        h('h2', null, `Close-Out Checklist (${cl.checks.filter(c => c.ok).length}/${cl.checks.length})`),
+        h('span', { class: 'spacer' }),
+        eng ? h('button', {
+          class: 'btn sm',
+          onclick: async () => {
+            try { await post(`/api/projects/${p.id}/archive-export`, {}); toast('Archive export recorded', 'ok'); load(); } catch (e) { fail(e); }
+          },
+        }, icon('download', 14), 'Mark Archive Exported') : null,
+        p.status === 'closed' ? h('a', {
+          class: 'btn sm primary',
+          href: `/api/projects/${p.id}/review-pack?access_token=${encodeURIComponent(S.token)}`,
+          download: '',
+        }, icon('download', 14), 'Download Review Pack') : null),
+      h('div', { class: 'panel-b col', style: { gap: '6px' } },
+        cl.checks.map(c => h('div', { class: 'row', style: { gap: '8px' } },
+          icon(c.ok ? 'check' : 'warn', 14),
+          h('strong', { class: 'small' }, c.label),
+          h('span', { class: 'small muted' }, c.detail)))));
+
+    const tests = p.test_campaigns || [];
+    const testsPanel = h('section', { class: 'panel', style: { marginBottom: '16px' } },
+      h('div', { class: 'panel-h' },
+        h('h2', null, `Test Campaigns (${tests.length})`),
+        h('span', { class: 'spacer' }),
+        eng ? h('button', {
+          class: 'btn sm',
+          onclick: () => {
+            const title = h('input', { class: 'input', placeholder: 'e.g. Static Fire #1 or Drop Test' });
+            const ctype = h('input', { class: 'input', value: 'Test' });
+            const outcome = h('select', { class: 'input' }, ['Pass', 'Anomaly', 'Failure'].map(o => h('option', { value: o }, o)));
+            const cdate = h('input', { class: 'input', type: 'date', value: today() });
+            const summary = h('textarea', { class: 'input', placeholder: 'Observed telemetry, anomalies, conclusions' });
+            dialog({
+              title: `Log test campaign for ${p.code}`,
+              body: [
+                h('div', { class: 'field' }, h('label', null, 'Title'), title),
+                h('div', { class: 'form-grid' },
+                  h('div', { class: 'field' }, h('label', null, 'Type'), ctype),
+                  h('div', { class: 'field' }, h('label', null, 'Outcome'), outcome),
+                  h('div', { class: 'field' }, h('label', null, 'Date'), cdate)),
+                h('div', { class: 'field' }, h('label', null, 'Summary'), summary),
+              ],
+              actions: [{ label: 'Cancel' }, {
+                label: 'Save', primary: true,
+                onClick: async () => {
+                  await post(`/api/projects/${p.id}/tests`, {
+                    title: title.value.trim(), campaign_type: ctype.value.trim(),
+                    outcome: outcome.value, conducted_at: cdate.value, summary: summary.value.trim(),
+                  });
+                  toast('Test campaign logged', 'ok'); load();
+                },
+              }],
+            });
+          },
+        }, icon('plus', 14), 'Log test') : null),
+      h('div', { class: 'panel-b' },
+        tests.length ? h('table', { class: 'tbl' },
+          h('thead', null, h('tr', null, ['Date', 'Title', 'Type', 'Outcome', 'Summary'].map(x => h('th', null, x)))),
+          h('tbody', null, tests.map(t => h('tr', null,
+            h('td', { class: 'mono small' }, t.conducted_at || ''),
+            h('td', null, h('strong', null, t.title)),
+            h('td', { class: 'small muted' }, t.campaign_type),
+            h('td', null, h('span', { class: `chip st-${t.outcome === 'Pass' ? 'released' : t.outcome === 'Failure' ? 'failed' : 'in_review'}` }, t.outcome)),
+            h('td', { class: 'small muted' }, t.summary || '')))))
+          : h('div', { class: 'small muted' }, 'No test campaigns logged yet.')));
+
+    const deliverables = p.deliverables || [];
+    const delivPanel = h('section', { class: 'panel', style: { marginBottom: '16px' } },
+      h('div', { class: 'panel-h' },
+        h('h2', null, `Deliverables (${deliverables.length})`),
+        h('span', { class: 'spacer' }),
+        eng ? h('button', {
+          class: 'btn sm',
+          onclick: () => {
+            const title = h('input', { class: 'input', placeholder: 'e.g. CDR Thermal Report' });
+            const sub = h('input', { class: 'input', placeholder: 'Subsystem name' });
+            const due = h('input', { class: 'input', type: 'date' });
+            dialog({
+              title: `Add deliverable to ${p.code}`,
+              body: [
+                h('div', { class: 'field' }, h('label', null, 'Title'), title),
+                h('div', { class: 'form-grid' },
+                  h('div', { class: 'field' }, h('label', null, 'Subsystem'), sub),
+                  h('div', { class: 'field' }, h('label', null, 'Due date'), due)),
+              ],
+              actions: [{ label: 'Cancel' }, {
+                label: 'Add', primary: true,
+                onClick: async () => {
+                  await post(`/api/projects/${p.id}/deliverables`, {
+                    title: title.value.trim(), subsystem_name: sub.value.trim(), due_date: due.value || null,
+                  });
+                  toast('Deliverable added', 'ok'); load();
+                },
+              }],
+            });
+          },
+        }, icon('plus', 14), 'Add deliverable') : null),
+      h('div', { class: 'panel-b' },
+        deliverables.length ? h('table', { class: 'tbl' },
+          h('thead', null, h('tr', null, ['Title', 'Subsystem', 'Assignee', 'Due', 'Status'].map(x => h('th', null, x)))),
+          h('tbody', null, deliverables.map(dv => h('tr', null,
+            h('td', null, dv.title),
+            h('td', { class: 'small muted' }, dv.subsystem_name || ''),
+            h('td', { class: 'small muted' }, dv.assignee_name || ''),
+            h('td', { class: 'mono small' }, dv.due_date || ''),
+            h('td', null, eng ? h('select', {
+              class: 'input sm',
+              onchange: async e => {
+                try { await patch(`/api/projects/${p.id}/deliverables/${dv.id}`, { status: e.target.value }); load(); } catch (err) { fail(err); }
+              },
+            }, [['todo', 'To do'], ['in_progress', 'In progress'], ['review', 'Review'], ['done', 'Done']].map(([v, lbl]) =>
+              h('option', { value: v, selected: dv.status === v }, lbl))) : dv.status)))))
+          : h('div', { class: 'small muted' }, 'No deliverables added yet.')));
+
     mount(container, h('div', { class: 'page-pad' },
       h('div', { class: 'page-head' },
         h('div', { style: { flex: 1, minWidth: '280px' } }, h('div', { class: 'small muted' }, h('a', { href: '#/projects' }, 'Projects'), ' › ', p.code),
           h('h1', null, h('span', { class: 'mono' }, p.code), ' ', p.name, ' ', favButton('project', p.id)),
           h('div', { class: 'inp-meta', style: { marginTop: '6px' } }, h('span', { class: `chip st-${p.status === 'open' ? 'open' : 'done'}` }, p.status_label),
-            p.customer ? h('span', null, `Customer: ${p.customer}`) : null,
-            p.sales_order ? h('span', null, `Sales order ${p.sales_order}`) : null,
+            p.team_name ? h('span', null, `Team: ${p.team_name}`) : null,
+            p.stage_gate ? h('span', null, `Gate: ${p.stage_gate}`) : null,
+            p.customer ? h('span', null, `Sponsor/Customer: ${p.customer}`) : null,
             p.folder_id ? h('a', { href: `#/files/${p.folder_id}` }, 'Open its folder') : null,
             p.start_date ? h('span', null, `Start ${fmtDate(p.start_date, false)}`) : null, p.due_date ? h('span', null, `Due ${fmtDate(p.due_date, false)}`) : null,
+            p.next_gate_date ? h('span', null, `Next gate ${fmtDate(p.next_gate_date, false)}`) : null,
             p.closed_at ? h('span', null, `Closed ${fmtDate(p.closed_at, false)}`) : null),
+          gateBar,
           p.description ? h('p', { class: 'inp-note', style: { margin: '10px 0 0' } }, p.description) : null),
         eng ? h('div', { class: 'row wrap' },
           h('button', { class: 'btn', onclick: () => projectDialog(p, () => load()) }, icon('edit', 16), 'Edit'),
           h('button', { class: 'btn', onclick: async () => {
             try { await patch(`/api/projects/${p.id}`, { status: p.status === 'open' ? 'closed' : 'open' }); toast(p.status === 'open' ? 'Project closed. Its parts and inputs stay as they are.' : 'Project reopened', 'ok'); changed(); load(); } catch (e) { fail(e); }
           } }, icon(p.status === 'open' ? 'check' : 'refresh', 16), p.status === 'open' ? 'Close project' : 'Reopen')) : null),
+      closeoutPanel,
+      delivPanel,
+      testsPanel,
       h('section', { class: 'panel', style: { marginBottom: '16px' } },
         h('div', { class: 'panel-h' }, h('h2', null, `Parts (${p.items.length})`)),
         h('div', { class: 'panel-b col', style: { gap: '10px' } },

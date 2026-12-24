@@ -244,11 +244,11 @@ function whereTab(c, d) {
 
 function changesTab(c, d) {
   c.appendChild(h('div', { class: 'row', style: { marginBottom: '10px' } },
-    S.user.kind === 'vendor' ? null : h('button', { class: 'btn', onclick: () => import('./ecr.js').then(m => m.raiseRequestDialog(d)) }, icon('review', 16), 'Raise change request'),
+    S.user.kind === 'vendor' || !S.features?.ecrs ? null : h('button', { class: 'btn', onclick: () => import('./ecr.js').then(m => m.raiseRequestDialog(d)) }, icon('review', 16), 'Raise change request'),
     S.user.kind === 'vendor' || !can('engineer') ? null : h('button', { class: 'btn', disabled: !['released', 'spares_only'].includes(d.state),
       title: ['released', 'spares_only'].includes(d.state) ? 'Send a link to a customer or supplier' : 'Only released files are shared outside the company',
       onclick: () => import('./share.js').then(m => m.shareDialog([d])) }, icon('external', 16), 'Share outside'),
-    S.user.kind === 'vendor' || !can('engineer') ? null : h('button', { class: 'btn', disabled: !['released', 'spares_only'].includes(d.state),
+    S.user.kind === 'vendor' || !can('engineer') || !S.features?.transmittals ? null : h('button', { class: 'btn', disabled: !['released', 'spares_only'].includes(d.state),
       title: ['released', 'spares_only'].includes(d.state) ? 'Send this revision to a supplier or customer, with a numbered record' : 'Only released files are sent outside the company',
       onclick: () => import('./transmittals.js').then(m => m.sendDialog([d])) }, icon('external', 16), 'Send to vendor'),
     can('engineer') ? h('button', { class: 'btn', onclick: () => import('./changes.js').then(m => m.newChangeDialog([d.id])) }, icon('plus', 16), 'New change order') : null));
@@ -328,7 +328,7 @@ export async function renderItem(container, [id], _p, { setTitle }) {
             try { await patch(`/api/items/${it.id}`, body); toast('Saved', 'ok'); load(); } catch (e) { fail(e); }
           } }, 'Save')) : null)),
         masterPanel(r, load),
-        oemPanel(r, load),
+        S.features?.oem_refs ? oemPanel(r, load) : null,
         h('section', { class: 'panel' }, h('div', { class: 'panel-h' }, h('h2', null, `Files (${r.documents.length})`)),
           r.documents.length ? docTable(r.documents) : h('div', { class: 'empty' }, 'No files yet (purchased parts often have none).')),
         h('section', { class: 'panel' }, h('div', { class: 'panel-h' }, h('h2', null, 'BOMs'), h('span', { class: 'spacer' }),

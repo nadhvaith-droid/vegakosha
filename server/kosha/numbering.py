@@ -1065,15 +1065,8 @@ class NumberingService:
 
 # ------------------------------------------------------ subsystem auto-PN --
 
-DEFAULT_SUBSYSTEM_PREFIXES = {
-    "chassis": "CHS",
-    "suspension": "SUS",
-    "avionics-pcb": "AVN",
-    "avionics": "AVN",
-    "powertrain": "PWR",
-    "aero": "AER",
-    "aerodynamics": "AER",
-}
+# Subsystems and prefixes are fully customizable by the Admin (no hardcoded domain defaults).
+DEFAULT_SUBSYSTEM_PREFIXES: dict[str, str] = {}
 DEFAULT_CLASS_SERIES = {
     "Assembly": "100",
     "Part": "100",
@@ -1107,29 +1100,32 @@ def _linked_doc_pn(doc_id: int) -> str:
 
 
 def top_subsystem_folder(folder_id: int | None) -> dict | None:
-    """Walk up folders to the top-level subsystem folder directly under the vault root."""
+    """Walk up folders to the subsystem folder: either /Projects/<ProjectCode>/<Subsystem> or /<Subsystem>."""
     if not folder_id:
         return None
+    chain: list[dict] = []
     cur = db.one("SELECT * FROM folders WHERE id = ?", (int(folder_id),))
     if not cur:
         return None
     seen: set[int] = set()
-    while cur and cur.get("parent_id") is not None and cur["id"] not in seen:
+    while cur and cur["id"] not in seen:
         seen.add(cur["id"])
-        parent = db.one("SELECT * FROM folders WHERE id = ?", (cur["parent_id"],))
-        if not parent or parent.get("parent_id") is None:
-            return cur
-        cur = parent
-    return cur
+        chain.append(cur)
+        if cur.get("parent_id") is None:
+            break
+        cur = db.one("SELECT * FROM folders WHERE id = ?", (cur["parent_id"],))
+    chain.reverse()  # [root, top, project?, subsystem?, ...]
+    if len(chain) >= 4 and chain[1]["name"].strip().lower() == "projects":
+        return chain[3]
+    if len(chain) >= 2:
+        return chain[1]
+    return chain[0]
 
 
 def _default_prefix_for_name(name: str) -> str:
     low = (name or "").strip().lower()
     if low in DEFAULT_SUBSYSTEM_PREFIXES:
         return DEFAULT_SUBSYSTEM_PREFIXES[low]
-    for k, v in DEFAULT_SUBSYSTEM_PREFIXES.items():
-        if k in low:
-            return v
     alnum = re.sub(r"[^A-Za-z0-9]", "", name or "").upper()
     return (alnum[:3] or "GEN")
 
@@ -1189,8 +1185,24 @@ def list_subsystem_configs() -> list[dict]:
     root = db.one("SELECT id FROM folders WHERE parent_id IS NULL ORDER BY id LIMIT 1")
     if not root:
         return []
-    subs = db.rows("SELECT * FROM folders WHERE parent_id = ? ORDER BY name COLLATE NOCASE", (root["id"],))
-    return [resolve_subsystem_config(s["id"]) for s in subs]
+    out: list[dict] = []
+    skip_top = {"training sandbox", "training — safe to try", "_sandboxes"}
+    top_folders = db.rows("SELECT * FROM folders WHERE parent_id = ? ORDER BY name COLLATE NOCASE", (root["id"],))
+    for top in top_folders:
+        low = top["name"].strip().lower()
+        if low in skip_top:
+            continue
+        if low == "projects":
+            proj_folders = db.rows("SELECT * FROM folders WHERE parent_id = ? ORDER BY name COLLATE NOCASE", (top["id"],))
+            for pf in proj_folders:
+                subs = db.rows("SELECT * FROM folders WHERE parent_id = ? ORDER BY name COLLATE NOCASE", (pf["id"],))
+                for sf in subs:
+                    cfg = resolve_subsystem_config(sf["id"])
+                    cfg["project_folder"] = pf["name"]
+                    out.append(cfg)
+        else:
+            out.append(resolve_subsystem_config(top["id"]))
+    return out
 
 
 def save_subsystem_config(folder_id: int, prefix: str, default_series: str = "100",

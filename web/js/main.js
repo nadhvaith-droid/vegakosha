@@ -144,12 +144,12 @@ function buildShell() {
       { label: `${S.user.full_name} (${S.user.role})`, icon: 'users', disabled: true },
       '-',
       { label: t('menu.notifications', 'My notifications'), icon: 'bell', run: () => import('./notify.js').then(m => m.myNotifications()) },
-      ...(can('approver') ? [{ label: t('menu.standin', 'Stand-in while I am away'), icon: 'users', run: delegateDialog }] : []),
+      ...(can('approver') && S.features?.standin_delegation ? [{ label: t('menu.standin', 'Stand-in while I am away'), icon: 'users', run: delegateDialog }] : []),
       { label: `${t('menu.theme', 'Theme')}: ${themeLabel(currentTheme())}`, icon: 'theme', run: themeDialog },
       { label: t('menu.language', 'Language'), icon: 'info', run: languageDialog },
       ...(isVendor() ? [] : [{ label: t('menu.tour', 'Take the tour'), icon: 'play', run: () => startTour().catch(fail) }]),
       { label: t('menu.password', 'Change password'), icon: 'checkout', run: changePassword },
-      ...(can('engineer') && S.user.kind !== 'vendor' ? [{ label: t('menu.shares', 'My share links'), icon: 'link', run: () => { location.hash = '#/shares'; } }, { label: t('menu.transmittals', 'Transmittals'), icon: 'external', run: () => { location.hash = '#/transmittals'; } }] : []),
+      ...(can('engineer') && S.user.kind !== 'vendor' ? [{ label: t('menu.shares', 'My share links'), icon: 'link', run: () => { location.hash = '#/shares'; } }, ...(S.features?.transmittals ? [{ label: t('menu.transmittals', 'Transmittals'), icon: 'external', run: () => { location.hash = '#/transmittals'; } }] : [])] : []),
       { label: t('menu.twostep', 'Two-step sign-in'), icon: 'checkin', run: () => import('./twostep.js').then(m => m.twoStepDialog()).catch(fail) },
       { label: t('menu.signout', 'Sign out'), icon: 'logout', run: () => logout() },
     ]);
@@ -176,7 +176,12 @@ function buildShell() {
   refreshBadges();
   const list = (isVendor() ? VENDOR_NAV : NAV).map(([key, label, ic, href]) => [t(NAV_KEY[key], label), ic, href]);
   if (S.user.role === 'admin' || S.user.role === 'approver') list.push([t('nav.admin', 'Admin'), 'admin', '#/admin']);
-  if (can('engineer') && !isVendor()) list.push(['Transmittals', 'external', '#/transmittals'], ['My share links', 'link', '#/shares'], ['Change requests', 'change', '#/ecrs'], ['Projects', 'layers', '#/projects'], ['Recycle bin', 'trash', '#/bin']);
+  if (can('engineer') && !isVendor()) list.push(
+    ...(S.features?.transmittals ? [['Transmittals', 'external', '#/transmittals']] : []),
+    ['My share links', 'link', '#/shares'],
+    ...(S.features?.ecrs ? [['Change requests', 'change', '#/ecrs']] : []),
+    ['Projects', 'layers', '#/projects'],
+    ['Recycle bin', 'trash', '#/bin']);
   if (!isVendor()) list.push([t('shop.title', 'Shop view'), 'qr', '#/shop']);
   setScreens(list);
   maybeStartTour();
@@ -277,6 +282,7 @@ function changePassword() {
 
 function signedIn(r) {
   S.token = r.token; S.user = r.user;
+  S.features = r.features || {};
   S.defaultTheme = r.default_theme || 'system';
   rejectedDesktopTokens.delete(r.token);
   sessionStorage.removeItem('kosha.signed_out');
@@ -409,6 +415,7 @@ async function route() {
     try {
       const me = await get('/api/auth/me');
       S.user = me.user;
+      S.features = me.features || {};
       S.defaultTheme = me.default_theme || 'system';
       applyTheme(currentTheme());    // the account's choice wins over the one remembered in this browser
       syncAuthToDesktop(S.user?.username, S.token);

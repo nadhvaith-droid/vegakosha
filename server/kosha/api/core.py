@@ -25,8 +25,27 @@ def login(req: Req):
     return _signed_in_answer(r)
 
 
+DEFAULT_OPTIONAL_FEATURES = {
+    "ecrs": False,
+    "standin_delegation": False,
+    "oem_refs": False,
+    "transmittals": False,
+    "office_addin": False,
+}
+
+
+def optional_features() -> dict[str, bool]:
+    saved = db.get_setting("optional_features")
+    out = dict(DEFAULT_OPTIONAL_FEATURES)
+    if isinstance(saved, dict):
+        for k in out:
+            if k in saved:
+                out[k] = bool(saved[k])
+    return out
+
+
 def _signed_in_answer(r: dict) -> dict:
-    out = {"token": r["token"], "user": r["user"], "default_theme": default_theme()}
+    out = {"token": r["token"], "user": r["user"], "default_theme": default_theme(), "features": optional_features()}
     if "recovery_codes" in r:
         out["recovery_codes"] = r["recovery_codes"]
     return out
@@ -68,7 +87,40 @@ def _check_theme(theme, allow_default: bool) -> str:
 
 @api("GET", "/api/auth/me")
 def me(req: Req):
-    return {"user": req.user, "default_theme": default_theme()}
+    return {"user": req.user, "default_theme": default_theme(), "features": optional_features()}
+
+
+@api("GET", "/api/admin/features", role="admin")
+def get_admin_features(req: Req):
+    from .. import projects as prj
+    return {"features": optional_features(), "stage_gates": prj.stage_gates()}
+
+
+@api("PUT", "/api/admin/features", role="admin")
+def put_admin_features(req: Req):
+    cur = optional_features()
+    body = dict(req.body) if isinstance(req.body, dict) else {}
+    for k in DEFAULT_OPTIONAL_FEATURES:
+        if k in body:
+            cur[k] = bool(body[k])
+    with db.tx():
+        db.set_setting("optional_features", cur)
+        db.audit(req.uid, "features_update", "settings", 0, ",".join(f"{k}={int(v)}" for k, v in cur.items()))
+    return {"features": cur}
+
+
+@api("PUT", "/api/admin/stage-gates", role="admin")
+def put_admin_stage_gates(req: Req):
+    gates_raw = req.b("stage_gates") or []
+    if not isinstance(gates_raw, list):
+        raise bad("stage_gates must be a list of gate names.")
+    gates = [str(g).strip()[:80] for g in gates_raw if str(g).strip()]
+    if len(gates) < 2:
+        raise bad("Define at least 2 stage gates.")
+    with db.tx():
+        db.set_setting("project_stage_gates", gates)
+        db.audit(req.uid, "stage_gates_update", "settings", 0, " -> ".join(gates))
+    return {"stage_gates": gates}
 
 
 @api("POST", "/api/auth/mode")

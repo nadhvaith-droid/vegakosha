@@ -40,15 +40,16 @@ def test_auto_pn_prefixes_admin_override_and_shared_base_pn(kosha):
     chassis_id = _mk_folder(admin, root_id, "Chassis")
     susp_id = _mk_folder(admin, root_id, "Suspension")
 
-    # Default prefix mapping
+    # Neutral 3-letter derived prefix when unconfigured (no hardcoded automotive/rocket defaults)
     p_chs = admin.call("POST", "/api/numbering/preview", {"folder_id": chassis_id, "part_class": "Part"})
-    assert p_chs["ok"] and p_chs["part_number"].startswith("CHS-100-")
+    assert p_chs["ok"] and p_chs["part_number"].startswith("CHA-100-")
 
     p_sus = admin.call("POST", "/api/numbering/preview", {"folder_id": susp_id, "part_class": "Part"})
     assert p_sus["ok"] and p_sus["part_number"].startswith("SUS-100-")
 
-    # PCB uses series 200 by default
+    # PCB uses series 200 by default; admin can customize prefix freely
     avn_id = _mk_folder(admin, root_id, "Avionics-PCB")
+    admin.call("PUT", f"/api/numbering/subsystems/{avn_id}", {"prefix": "AVN", "default_series": "100"})
     p_pcb = admin.call("POST", "/api/numbering/preview", {"folder_id": avn_id, "part_class": "PCB"})
     assert p_pcb["ok"] and p_pcb["part_number"].startswith("AVN-200-")
 

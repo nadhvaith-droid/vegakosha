@@ -27,14 +27,7 @@ STANDARD_MODIFIERS = [
 ]
 
 DEFAULT_SUBSYSTEM_NOUNS = {
-    "chassis": ["Frame", "Bulkhead", "Bracket", "Mount", "Gusset", "Roll Hoop", "Floor", "Crossmember"],
-    "suspension": ["Upright", "Bellcrank", "Wishbone", "Pushrod", "Pullrod", "Hub", "Shaft", "Spacer", "Bracket"],
-    "avionics-pcb": ["PCB", "BMS", "PDU", "Enclosure", "Harness", "Sensor", "Controller", "Mount"],
-    "avionics": ["PCB", "BMS", "PDU", "Enclosure", "Harness", "Sensor", "Controller", "Mount"],
-    "powertrain": ["Motor Mount", "Gearbox", "Sprocket", "Shaft", "Flange", "Cooling Plate", "Bracket", "Shroud"],
-    "aero": ["Wing", "Endplate", "Undertray", "Diffuser", "Flap", "Fin", "Mount", "Bracket"],
-    "aerodynamics": ["Wing", "Endplate", "Undertray", "Diffuser", "Flap", "Fin", "Mount", "Bracket"],
-    "default": ["Bracket", "Mount", "Plate", "Housing", "Shaft", "Spacer", "Enclosure", "Harness", "PCB"],
+    "default": ["Bracket", "Mount", "Plate", "Housing", "Shaft", "Spacer", "Enclosure", "Harness", "PCB", "Assembly"],
 }
 
 _PN_PREFIX_RE = re.compile(r"^\s*[A-Z]{2,6}-\d{2,4}-\d{2,4}[\s_\-:]*", re.IGNORECASE)

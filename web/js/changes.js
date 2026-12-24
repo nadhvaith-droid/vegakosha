@@ -117,7 +117,7 @@ export async function renderChanges(container, _m, params, { setTitle }) {
     tabs,
     q,
     h('span', { class: 'spacer' }),
-    h('a', { class: 'btn sm', href: '#/ecrs' }, icon('review', 14), 'Change requests'),
+    S.features?.ecrs ? h('a', { class: 'btn sm', href: '#/ecrs' }, icon('review', 14), 'Change requests') : null,
     can('engineer') ? h('button', { class: 'btn primary sm', onclick: () => newChangeDialog([]) }, icon('plus', 14), 'New change order') : null);
   mount(container, h('div', { class: 'md-wrap' }, bar, body));
   drawTabs();

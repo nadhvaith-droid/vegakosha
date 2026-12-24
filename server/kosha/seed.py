@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-"""Demo Engineering data — student FSAE / Formula-style engineering team.
+"""Demo Engineering data — Team VEGA rocketry/aerospace example workspace.
 
-Builds a small, realistic multi-subsystem vehicle workspace so every screen, BOM, workflow mode, scoped-lead
-permission, copy design, diff view, review pin, and onboarding Q&A has live data to work with right after setup.
+VEGAKosha itself is a general-purpose PLM/PDM platform with fully customizable subsystems, numbering prefixes,
+and stage gates. This demo script (--demo) populates an illustrative multi-project aerospace workspace
+(/Projects/PRJ-01 under Team Alpha, /Projects/PRJ-02 under Team Beta, plus /Common-Library) to showcase
+check-out/check-in, scoped sync, BOMs, stage gates, test campaigns, deliverables, and long-lead alerts.
 
 Run with:  python -m kosha --demo   (only seeds an empty installation)
 """
@@ -10,8 +12,9 @@ from __future__ import annotations
 
 import io
 import logging
+from datetime import date, timedelta
 
-from . import access, boms, changes, db, deviations, discussions, itemmaster, lifecycle, packs, security
+from . import access, boms, changes, db, deviations, discussions, itemmaster, lifecycle, numbering, packs, projects, security
 from .cad import dxfwriter as W
 from .cad import mesh as M
 
@@ -25,15 +28,15 @@ def _step_bytes(name: str, author: str, product: str, desc: str) -> bytes:
     text = (
         "ISO-10303-21;\n"
         "HEADER;\n"
-        "FILE_DESCRIPTION(('Student Engineering Team CAD Model'), '2;1');\n"
-        f"FILE_NAME('{name}', '2026-03-01T12:00:00', ('{author}'), ('VEGAKosha Racing Team'), "
-        "'VEGAKosha STEP Exporter', 'FreeCAD / SolidWorks', '');\n"
-        "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\n"
+        "FILE_DESCRIPTION(('Team VEGA Aerospace CAD Model'), '2;1');\n"
+        f"FILE_NAME('{name}', '2026-03-01T12:00:00', ('{author}'), ('Team VEGA Demo'), "
+        "'VEGAKosha STEP Exporter', 'SolidWorks / FreeCAD', '');\n"
+        "FILE_SCHEMA(('AP242_MANAGED_MODEL_BASED_3D_ENGINEERING_MIM_LF'));\n"
         "ENDSEC;\n"
         "DATA;\n"
         f"#10 = PRODUCT('{product}', '{desc}', '', (#20));\n"
         "#20 = PRODUCT_CONTEXT('', #30, 'mechanical');\n"
-        "#30 = APPLICATION_CONTEXT('automotive design');\n"
+        "#30 = APPLICATION_CONTEXT('aerospace design');\n"
         "#40 = ADVANCED_BREP_SHAPE_REPRESENTATION('', (#50), #60);\n"
         "#50 = MANIFOLD_SOLID_BREP('Body', #70);\n"
         "#60 = GEOMETRIC_REPRESENTATION_CONTEXT(3);\n"
@@ -48,7 +51,7 @@ def _kicad_pcb_bytes(title: str) -> bytes:
     return (
         f'(kicad_pcb (version 20231120) (generator "pcbnew")\n'
         f'  (general (thickness 1.6))\n'
-        f'  (title_block (title "{title}") (rev "A") (company "VEGAKosha Student Racing"))\n'
+        f'  (title_block (title "{title}") (rev "A") (company "Team VEGA Demo"))\n'
         f'  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))\n'
         f')\n'
     ).encode("utf-8")
@@ -57,7 +60,7 @@ def _kicad_pcb_bytes(title: str) -> bytes:
 def _kicad_sch_bytes(title: str) -> bytes:
     return (
         f'(kicad_sch (version 20231120) (generator "eeschema")\n'
-        f'  (title_block (title "{title}") (rev "A") (company "VEGAKosha Student Racing"))\n'
+        f'  (title_block (title "{title}") (rev "A") (company "Team VEGA Demo"))\n'
         f')\n'
     ).encode("utf-8")
 
@@ -71,7 +74,7 @@ def _user(username: str) -> dict:
 
 def _add_user(username: str, full_name: str, role: str, *, extra_roles: list[str] | None = None) -> dict:
     uid = db.insert("users", {
-        "username": username, "full_name": full_name, "email": f"{username}@fsae.example",
+        "username": username, "full_name": full_name, "email": f"{username}@vega.example",
         "role": role, "password_hash": security.hash_password(DEMO_PASSWORD),
         "ui_mode": "guided", "active": 1, "created_at": db.now(),
     })
@@ -114,53 +117,6 @@ def _release(approver: dict, doc_id: int, comment: str = "Released for build", s
     return lifecycle.doc_or_404(doc_id)
 
 
-def _seed_quality(maya: dict, elena: dict, alex: dict, shaft_doc: dict, key_item_id: int,
-                  bracket_doc: dict, eco_number: str) -> None:
-    d1 = deviations.create(maya, {
-        "title": "Substitute 7075-T6 bellcrank spacer stock, batch 12",
-        "departure": "7075-T6 extrusion allowed instead of 6061-T6 for CNC bellcrank spacer",
-        "reason": "6061-T6 bar out of stock before competition shakedown",
-        "serials": "Car #42 batch 12",
-        "affected": [{"document_id": bracket_doc["id"], "revision": "A"}],
-    })
-    deviations.add_approver(maya, d1, elena["id"])
-    deviations.submit(maya, d1)
-    deviations.decide(elena, d1, "approved", "Cleared for shakedown batch 12.")
-
-    d2 = deviations.create(maya, {
-        "title": "Temporary parallel key chamfer tolerance",
-        "departure": "Allow 0.8 mm chamfer instead of 0.5 mm on upright hub key",
-        "reason": "Student machine shop tooling availability",
-        "serials": "Front left corner batch 13",
-        "affected": [{"item_id": key_item_id}],
-    })
-    deviations.add_approver(maya, d2, alex["id"])
-    deviations.submit(maya, d2)
-
-    discussions.start(
-        maya, "document", shaft_doc["id"],
-        f"@alex seeing minor fretting marks on the front upright hub seat during testing. Raised {eco_number} to bump seat to Ø115.",
-        title="Hub seat fretting", revision="C",
-    )
-
-
-def _seed_change_requests(sam: dict, bracket_doc: dict) -> None:
-    from . import change_requests
-    change_requests.create(sam, "Add quick-jack lifting lugs on rear frame",
-                           "Pit crew cannot hook the quick-jack cleanly without welded rear lifting lugs.",
-                           bracket_doc["id"])
-
-
-def _seed_item_master(alex: dict) -> None:
-    itemmaster.add_oem(alex["id"], "OMW", "Oerlikon Motorsport Works")
-    sleeve_id = boms.ensure_item("SUS-100-021", "SPHERICAL BEARING SLEEVE", alex["id"], material="42CrMo4")
-    db.update("items", sleeve_id, {"family": "SUS", "spare": 1, "wear_part": 1, "updated_at": db.now()})
-    itemmaster.add_oem_ref(alex["id"], sleeve_id, {
-        "oem": "OMW", "oem_model": "FS-260", "oem_part_number": "S44.10-21",
-        "source": "reverse_engineered", "fit": "direct",
-    })
-
-
 def seed() -> None:
     if db.scalar("SELECT COUNT(*) FROM users WHERE username != 'admin'") > 0:
         log.info("Demo seed skipped: users already exist")
@@ -168,189 +124,236 @@ def seed() -> None:
 
     admin = _user("admin")
     db.update("users", admin["id"], {"password_hash": security.hash_password(DEMO_PASSWORD)})
-    _add_user("demo", "Demo User", "admin")                           # Simple demo login (demo / demo)
-    maya = _add_user("maya", "Maya Patel", "engineer")                # Freshman
-    rohan = _add_user("rohan", "Rohan Verma", "engineer")             # Avionics Lead
-    elena = _add_user("elena", "Elena Chen", "approver")              # Powertrain & Chassis Lead
-    alex = _add_user("alex", "Alex Rivera", "approver")               # Chief Engineer
-    sam = _add_user("sam", "Sam Becker", "viewer")                    # Viewer (reads drawings & discussions)
-    _add_user("machinist", "Jordan Lee", "viewer", extra_roles=["machinist"])  # Shop Read-Only preset
+    _add_user("demo", "Demo User", "admin")
+    maya = _add_user("maya", "Maya Patel", "engineer")         # Airframe / Recovery
+    rohan = _add_user("rohan", "Rohan Verma", "engineer")      # Avionics Lead
+    elena = _add_user("elena", "Elena Chen", "approver")       # Propulsion Lead (Team Alpha)
+    alex = _add_user("alex", "Alex Rivera", "approver")        # Chief Engineer / Project Lead
+    sam = _add_user("sam", "Sam Becker", "viewer")             # Observer
+    _add_user("machinist", "Jordan Lee", "viewer", extra_roles=["machinist"])
 
     packs.install_for_demo(["standard-parts"], admin["id"])
 
     root = lifecycle.root_folder_id()
-    f_chassis = _folder(root, "Chassis", admin["id"], workflow_mode="controlled", lead_user_id=elena["id"])
-    f_frame = _folder(f_chassis, "Frame Assembly", admin["id"])
-    f_susp = _folder(root, "Suspension", admin["id"], workflow_mode="fast_track")
-    f_front = _folder(f_susp, "Front Corner", admin["id"])
-    f_pwr = _folder(root, "Powertrain", admin["id"], workflow_mode="controlled", lead_user_id=elena["id"])
-    f_batt = _folder(f_pwr, "Battery Pack", admin["id"])
-    f_avn = _folder(root, "Avionics-PCB", admin["id"], workflow_mode="fast_track", lead_user_id=rohan["id"])
-    f_aero = _folder(root, "Aero", admin["id"], workflow_mode="fast_track")
-    f_undertray = _folder(f_aero, "Undertray", admin["id"])
-    f_std = _folder(root, "Standard Parts", admin["id"])
-    _folder(f_std, "Bearings and Hardware", admin["id"])
-    _folder(f_std, "Fasteners", admin["id"])
+    f_projects = _folder(root, "Projects", admin["id"])
+    f_common = _folder(root, "Common-Library", admin["id"])
+    _folder(f_common, "Fasteners", admin["id"])
+    _folder(f_common, "Bearings and Hardware", admin["id"])
+
+    # Rotating staggered projects: PRJ-01 (Team Alpha) & PRJ-02 (Team Beta)
+    f_p1 = _folder(f_projects, "PRJ-01", admin["id"])
+    f_p1_avn = _folder(f_p1, "Avionics", admin["id"], workflow_mode="fast_track", lead_user_id=rohan["id"])
+    f_p1_prp = _folder(f_p1, "Propulsion", admin["id"], workflow_mode="controlled", lead_user_id=elena["id"])
+    f_p1_arf = _folder(f_p1, "Airframe", admin["id"], workflow_mode="controlled", lead_user_id=elena["id"])
+    f_p1_rcv = _folder(f_p1, "Recovery", admin["id"], workflow_mode="fast_track")
+    f_p1_ejc = _folder(f_p1, "Ejection", admin["id"], workflow_mode="fast_track")
+
+    f_p2 = _folder(f_projects, "PRJ-02", admin["id"])
+    _folder(f_p2, "Avionics", admin["id"], workflow_mode="fast_track", lead_user_id=rohan["id"])
+    f_p2_prp = _folder(f_p2, "Propulsion", admin["id"], workflow_mode="controlled", lead_user_id=elena["id"])
+    _folder(f_p2, "Airframe", admin["id"], workflow_mode="controlled")
+    _folder(f_p2, "Recovery", admin["id"], workflow_mode="fast_track")
+    _folder(f_p2, "Ejection", admin["id"], workflow_mode="fast_track")
+
+    # Configure custom subsystem numbering & nouns (demonstrating admin configurability)
+    for fid, pfx, nouns in (
+        (f_p1_avn, "AVN", ["Flight Computer", "PCB", "Telemetry Board", "GPS Module", "Harness", "Bulkhead"]),
+        (f_p1_prp, "PRP", ["Nozzle", "Combustion Chamber", "Injector", "Bulkhead", "Closure", "Retainer"]),
+        (f_p1_arf, "ARF", ["Airframe Tube", "Fin", "Nosecone", "Coupler", "Centering Ring", "Rail Button"]),
+        (f_p1_rcv, "RCV", ["Parachute", "Shock Cord", "Swivel", "Drogue", "Harness"]),
+        (f_p1_ejc, "EJC", ["Charge Well", "Piston", "Shear Pin", "Bulkhead", "Coupler"]),
+    ):
+        numbering.save_subsystem_config(fid, pfx, "100", {"Part": "100", "Assembly": "100", "PCB": "200", "Schematic": "200"}, nouns, admin["id"])
+
+    # Create Projects with stage gates & team names
+    today = date.today()
+    p1 = projects.create(alex, {
+        "code": "PRJ-01",
+        "name": "Sounding Vehicle Mk I (Demo)",
+        "customer": "Team VEGA Launch Program",
+        "stage_gate": "CDR",
+        "team_name": "Team Alpha",
+        "start_date": (today - timedelta(days=45)).isoformat(),
+        "due_date": (today + timedelta(days=45)).isoformat(),
+        "next_gate_date": (today + timedelta(days=12)).isoformat(),
+        "description": "Demo rocketry project illustrating staggered Team Alpha workflow.",
+    })
+    db.update("projects", p1["id"], {"folder_id": f_p1})
+
+    p2 = projects.create(alex, {
+        "code": "PRJ-02",
+        "name": "Hybrid Propulsion Testbed (Demo)",
+        "customer": "Team VEGA Static Fire",
+        "stage_gate": "PDR",
+        "team_name": "Team Beta",
+        "start_date": (today - timedelta(days=15)).isoformat(),
+        "due_date": (today + timedelta(days=90)).isoformat(),
+        "next_gate_date": (today + timedelta(days=25)).isoformat(),
+        "description": "Staggered follow-on project assigned to Team Beta.",
+    })
+    db.update("projects", p2["id"], {"folder_id": f_p2})
+
+    # Scoped single-project memberships: each member assigned to 1 active project/subsystem
+    now = db.now()
+    for fid, uid, pid, role in (
+        (f_p1_avn, rohan["id"], p1["id"], "lead"),
+        (f_p1_prp, elena["id"], p1["id"], "lead"),
+        (f_p1_arf, maya["id"], p1["id"], "member"),
+        (f_p2_prp, elena["id"], p2["id"], "lead"),
+    ):
+        db.execute(
+            "INSERT OR REPLACE INTO subsystem_members (folder_id, user_id, project_id, role, created_at) VALUES (?, ?, ?, ?, ?)",
+            (fid, uid, pid, role, now),
+        )
 
     def tb(pn: str, desc: str, mat: str, rev: str = "A") -> dict:
         return {"PART_NO": pn, "DESCRIPTION": desc, "MATERIAL": mat, "REV": rev}
 
-    # --- Suspension: 3 released DXF revisions (A -> B -> C) + 3D STL + unstructured draft CAD file ---
-    shaft_l = (60, 80, 220, 80, 80)
-    shaft = _put(maya, f_front, "SUS-100-020 Pushrod Upright Shaft.dxf",
-                 W.shaft(shaft_l, (80, 90, 100, 90, 80), values=tb("SUS-100-020", "UPRIGHT SHAFT", "C45", "A")),
-                 comment="Initial pushrod upright shaft")
-    _release(elena, shaft["id"], "Rev A released")
+    # --- Propulsion: Nozzle (Rev A -> B) + Chamber ---
+    nozzle_l = (50, 60, 120, 60, 50)
+    nozzle = _put(elena, f_p1_prp, "PRP-100-010 Graphite Nozzle.dxf",
+                  W.shaft(nozzle_l, (60, 75, 95, 75, 65), values=tb("PRP-100-010", "GRAPHITE NOZZLE", "Graphite", "A")),
+                  comment="Initial throat geometry")
+    _release(elena, nozzle["id"], "Rev A released for machining")
+    lifecycle.revise(elena, nozzle["id"], "Expand exit bell diameter for altitude performance")
+    lifecycle.checkout(elena, nozzle["id"])
+    _put(elena, f_p1_prp, "PRP-100-010 Graphite Nozzle.dxf",
+         W.shaft(nozzle_l, (60, 80, 105, 80, 70), values=tb("PRP-100-010", "GRAPHITE NOZZLE", "Graphite", "B")),
+         comment="Expanded exit bell Ø105", doc_id=nozzle["id"])
+    _release(elena, nozzle["id"], "Rev B released")
 
-    lifecycle.revise(maya, shaft["id"], "Step up material to 42CrMo4 and hub seat Ø105")
-    lifecycle.checkout(maya, shaft["id"])
-    _put(maya, f_front, "SUS-100-020 Pushrod Upright Shaft.dxf",
-         W.shaft(shaft_l, (80, 95, 105, 95, 80), values=tb("SUS-100-020", "UPRIGHT SHAFT", "42CrMo4", "B")),
-         comment="Material 42CrMo4; hub seat Ø105", doc_id=shaft["id"])
-    _release(elena, shaft["id"], "Rev B released")
+    nozzle_stl = _put(elena, f_p1_prp, "PRP-100-010 Graphite Nozzle.stl",
+                      M.write_stl(M.shaft_mesh(nozzle_l, (60, 80, 105, 80, 70)), "PRP-100-010"),
+                      comment="Solid mesh for nozzle rev B")
+    _release(elena, nozzle_stl["id"], material="Graphite", description="GRAPHITE NOZZLE")
 
-    lifecycle.revise(maya, shaft["id"], "Enlarge hub seat to Ø110")
-    lifecycle.checkout(maya, shaft["id"])
-    _put(maya, f_front, "SUS-100-020 Pushrod Upright Shaft.dxf",
-         W.shaft(shaft_l, (80, 95, 110, 95, 80), values=tb("SUS-100-020", "UPRIGHT SHAFT", "42CrMo4", "C")),
-         comment="Hub seat enlarged to Ø110", doc_id=shaft["id"])
-    _release(elena, shaft["id"], "Rev C released")
+    chamber = _put(elena, f_p1_prp, "PRP-100-020 Motor Casing Tube.step",
+                   _step_bytes("PRP-100-020 Motor Casing Tube.step", "Elena Chen", "PRP-100-020", "MOTOR CASING TUBE"),
+                   comment="6061-T6 pressure vessel casing",
+                   props={"Material": "6061-T6", "Description": "MOTOR CASING TUBE"})
+    _release(elena, chamber["id"], material="6061-T6", description="MOTOR CASING TUBE")
 
-    shaft_stl = M.write_stl(M.shaft_mesh(shaft_l, (80, 95, 110, 95, 80)), "SUS-100-020")
-    shaft_3d = _put(maya, f_front, "SUS-100-020 Pushrod Upright Shaft.stl", shaft_stl,
-                    comment="Solid mesh for upright shaft rev C")
-    _release(elena, shaft_3d["id"], material="42CrMo4", description="UPRIGHT SHAFT")
+    # --- Airframe: Fin + Nosecone ---
+    fin = _put(maya, f_p1_arf, "ARF-100-010 Stabilizer Fin.dxf",
+               W.flange(240, 160, 4, 10, 60, values=tb("ARF-100-010", "STABILIZER FIN", "Carbon/Al")),
+               comment="CNC fin template")
+    _release(elena, fin["id"], material="Carbon/Al", description="STABILIZER FIN")
 
-    upright = _put(maya, f_front, "SUS-100-010 Front Upright.dxf",
-                   W.flange(240, 190, 6, 12, 110, values=tb("SUS-100-010", "FRONT UPRIGHT", "7075-T6")),
-                   comment="Front upright bearing seat drawing")
-    _release(elena, upright["id"])
+    asm_stl = _put(maya, f_p1_arf, "ARF-100-000 Vehicle Airframe Assembly.stl",
+                   M.write_stl(M.box_mesh(480, 160, 160), "ARF-100-000"),
+                   comment="Top-level demo vehicle mesh",
+                   props={"Material": "Carbon Composite", "Description": "VEHICLE AIRFRAME ASSEMBLY"})
+    _release(elena, asm_stl["id"], material="Carbon Composite", description="VEHICLE AIRFRAME ASSEMBLY")
 
-    key_doc = _put(maya, f_front, "SUS-100-050 Parallel Key 28x16x100.dxf",
-                   W.flange(100, 60, 2, 8, 28, values=tb("SUS-100-050", "PARALLEL KEY", "C45")),
-                   comment="Drive shaft parallel key")
-    _release(elena, key_doc["id"])
+    # --- Recovery & Ejection ---
+    well = _put(maya, f_p1_ejc, "EJC-100-010 Charge Well.dxf",
+                W.bearing_housing(60, 120, 80, 10, values=tb("EJC-100-010", "CHARGE WELL", "SS304")),
+                comment="Black powder charge well")
+    _release(maya, well["id"], material="SS304", description="CHARGE WELL")
 
-    # Draft CAD without strict PN in In work (Fast-Track mode supports natural draft names)
-    _put(maya, f_susp, "upright_concept_v2.sldprt", b"KOSHA-DEMO-SLDPRT-UPRIGHT-CONCEPT-V2",
-         comment="Early upright pocket study before PN assignment")
+    drogue = _put(maya, f_p1_rcv, "RCV-100-010 Drogue Swivel Mount.step",
+                  _step_bytes("RCV-100-010 Drogue Swivel Mount.step", "Maya Patel", "RCV-100-010", "DROGUE SWIVEL MOUNT"),
+                  comment="Drogue shock cord anchor",
+                  props={"Material": "7075-T6", "Description": "DROGUE SWIVEL MOUNT"})
+    _release(maya, drogue["id"], material="7075-T6", description="DROGUE SWIVEL MOUNT")
 
-    # --- Chassis parts & Assembly STL/DXF ---
-    bracket_doc = _put(maya, f_frame, "CHS-100-031 Bellcrank Bracket.dxf",
-                       W.bearing_housing(80, 180, 110, 14, values=tb("CHS-100-031", "BELLCRANK BRACKET", "6061-T6")),
-                       comment="Front bellcrank mount bracket")
-    _release(elena, bracket_doc["id"])
+    # --- Avionics: KiCad PCB + Schematic (shared base PN) ---
+    pcb = _put(rohan, f_p1_avn, "AVN-200-001 Flight Computer.kicad_pcb", _kicad_pcb_bytes("Flight Computer v1"),
+               comment="Dual-deploy altimeter and telemetry PCB",
+               props={"Material": "FR4", "Description": "FLIGHT COMPUTER PCB"})
+    _release(rohan, pcb["id"], "Avionics Lead fast-track release", material="FR4", description="FLIGHT COMPUTER PCB")
+    sch = _put(rohan, f_p1_avn, "AVN-200-001 Flight Computer.kicad_sch", _kicad_sch_bytes("Flight Computer v1 Schematic"),
+               comment="Dual-deploy altimeter schematic",
+               props={"Material": "KiCad", "Description": "FLIGHT COMPUTER SCHEMATIC"})
+    _release(rohan, sch["id"], "Avionics Lead fast-track release", material="KiCad", description="FLIGHT COMPUTER SCHEMATIC")
 
-    asm_mesh = M.write_stl(M.box_mesh(420, 280, 190), "CHS-100-000")
-    asm_stl = _put(maya, f_frame, "CHS-100-000 Formula Chassis Assembly.stl", asm_mesh,
-                   comment="Full spaceframe chassis & front corner mesh",
-                   props={"Material": "4130 Chromoly", "Description": "CHASSIS ASSEMBLY"})
-    _release(elena, asm_stl["id"], material="4130 Chromoly", description="CHASSIS ASSEMBLY")
+    # Link items to PRJ-01
+    for doc in (nozzle, chamber, fin, asm_stl, well, drogue, pcb):
+        if doc.get("item_id"):
+            projects.link_item(alex, p1["id"], doc["item_id"])
 
-    asm_dxf = _put(maya, f_frame, "CHS-100-000 Formula Chassis Assembly.dxf",
-                   W.flange(420, 360, 8, 16, 140, values=tb("CHS-100-000", "CHASSIS ASSEMBLY", "4130")),
-                   comment="Chassis general arrangement drawing")
-    _release(elena, asm_dxf["id"])
+    # Draft concept inside PRJ-02
+    _put(elena, f_p2_prp, "injector_plate_concept.step",
+         _step_bytes("injector_plate_concept.step", "Elena Chen", "PRP-DRAFT", "INJECTOR CONCEPT"),
+         comment="Early injector swirl study")
 
-    # --- Powertrain: Battery Enclosure STEP (v1 Elena -> v2 Maya, so Maya is the last editor!) ---
-    batt_step_v1 = _step_bytes("PWR-100-001 Battery Enclosure.step", "Elena Chen", "PWR-100-001", "BATTERY ENCLOSURE")
-    batt = _put(elena, f_batt, "PWR-100-001 Battery Enclosure.step", batt_step_v1,
-                comment="Initial 600V accumulator enclosure shell",
-                props={"Material": "5052-H32", "Description": "BATTERY ENCLOSURE"})
-    lifecycle.checkout(maya, batt["id"], reason="Adding HV firewall flanges and BMS tabs")
-    batt_step_v2 = _step_bytes("PWR-100-001 Battery Enclosure.step", "Maya Patel", "PWR-100-001",
-                               "BATTERY ENCLOSURE - HV FIREWALL UPDATE")
-    _put(maya, f_batt, "PWR-100-001 Battery Enclosure.step", batt_step_v2,
-         comment="Added HV firewall flanges and BMS harness bulkhead cutout", doc_id=batt["id"],
-         props={"Material": "5052-H32", "Description": "BATTERY ENCLOSURE"})
-    _release(elena, batt["id"], "Enclosure rev A released for sheet metal bend",
-             material="5052-H32", description="BATTERY ENCLOSURE")
-    batt_item_id = lifecycle.doc_or_404(batt["id"])["item_id"]
-    db.update("items", batt_item_id, {"material": "5052-H32", "description": "BATTERY ENCLOSURE", "updated_at": db.now()})
+    # Standard hardware & long-lead buy item for BOM alert demo
+    bolt_id = boms.ensure_item("STD-BLT-M6X20", "SOCKET HEAD CAP SCREW ISO 4762 M6X20", alex["id"], material="SS304", make_buy="buy")
+    sensor_id = boms.ensure_item("AVN-200-050", "BAROMETRIC ALTIMETER MODULE", rohan["id"], material="COTS", make_buy="buy")
 
-    # Bought-out powertrain item & standard hardware items for BOM + copy design
-    cell_id = boms.ensure_item("PWR-100-040", "BMS HV CELL MODULE 6S", elena["id"], material="Li-NMC", make_buy="buy")
-    brg_id = boms.ensure_item("STD-BRG-22220", "SPHERICAL BEARING SKF 22220", alex["id"], material="Bearing steel", make_buy="buy")
-    bh_id = boms.ensure_item("STD-BH-2208", "BEARING HOUSING SNL 2208", alex["id"], material="EN-GJL-200", make_buy="buy")
-    bolt_id = boms.ensure_item("STD-BLT-M16X60", "HEX BOLT ISO 4017 M16X60 8.8", alex["id"], material="8.8 Steel", make_buy="buy")
-    wsh_id = boms.ensure_item("STD-WSH-M16", "PLAIN WASHER ISO 7089 M16", alex["id"], material="Steel", make_buy="buy")
+    asm_item_id = lifecycle.doc_or_404(asm_stl["id"])["item_id"]
+    bom_id = boms.create(maya["id"], asm_item_id, "A", source="solidworks", note="PRJ-01 baseline eBOM")
+    boms.set_lines(maya["id"], bom_id, [
+        {"part_number": "PRP-100-010", "qty": 1},
+        {"part_number": "PRP-100-020", "qty": 1},
+        {"part_number": "ARF-100-010", "qty": 3},
+        {"part_number": "EJC-100-010", "qty": 2},
+        {"part_number": "RCV-100-010", "qty": 1},
+        {"part_number": "AVN-200-001", "qty": 1},
+        {"item_id": sensor_id, "qty": 1, "make_or_buy": "Buy", "lead_time_days": 21, "order_status": "Not Ordered"},
+        {"item_id": bolt_id, "qty": 12, "make_or_buy": "Buy", "lead_time_days": 3, "order_status": "Ordered"},
+    ])
+    db.update("boms", bom_id, {"state": "released", "updated_at": db.now()})
 
-    # Keep standard numbering counters clean for new prefixes (e.g. CHS-200-)
-    for prefix, nxt in (("CHS-100-", 32), ("SUS-100-", 51), ("PWR-100-", 41)):
+    # Deviations & Discussion
+    d1 = deviations.create(maya, {
+        "title": "Substitute 6061-T6 for fin retainer plate, Static Fire #1",
+        "departure": "6061-T6 allowed instead of 7075-T6 for ground test retainer",
+        "reason": "7075-T6 sheet delayed at supplier",
+        "serials": "PRJ-01 Ground Test Article #1",
+        "affected": [{"document_id": fin["id"], "revision": "A"}],
+    })
+    deviations.add_approver(maya, d1, elena["id"])
+    deviations.submit(maya, d1)
+    deviations.decide(elena, d1, "approved", "Cleared for ground test article #1.")
+
+    discussions.start(
+        maya, "document", nozzle["id"],
+        "@elena throat erosion checked after cold-flow check. Ready for Static Fire #1.",
+        title="Nozzle throat check", revision="B",
+    )
+
+    co1 = changes.create(
+        maya, "Update exit bell profile on Graphite Nozzle",
+        reason="Thrust simulation showed improved expansion ratio",
+        description="Review PRP-100-010 Rev B before CDR freeze.",
+        doc_ids=[nozzle["id"]],
+        approver_ids=[elena["id"], alex["id"]],
+    )
+    assert co1 > 0
+
+    # Sample Test Campaign & Deliverables (including 1 overdue deliverable for Team Health demo)
+    projects.create_test_campaign(alex, p1["id"], {
+        "title": "Static Fire #1 — Cold Flow & Ignition Check",
+        "campaign_type": "Static Fire",
+        "bom_id": bom_id,
+        "deviation_ids": [d1],
+        "outcome": "Pass",
+        "summary": "Nominal chamber pressure trace; no leaks observed at forward closure.",
+        "conducted_at": (today - timedelta(days=5)).isoformat(),
+    })
+    projects.create_deliverable(alex, p1["id"], {
+        "title": "CDR Nozzle Thermal Analysis Report",
+        "subsystem_folder_id": f_p1_prp,
+        "subsystem_name": "Propulsion",
+        "assignee_id": elena["id"],
+        "due_date": (today - timedelta(days=3)).isoformat(),
+        "status": "in_progress",
+    })
+    projects.create_deliverable(alex, p1["id"], {
+        "title": "Flight Computer Drop-Test Verification",
+        "subsystem_folder_id": f_p1_avn,
+        "subsystem_name": "Avionics",
+        "assignee_id": rohan["id"],
+        "due_date": (today + timedelta(days=6)).isoformat(),
+        "status": "todo",
+    })
+
+    # Numbering counters cleanly past demo allocations
+    for prefix, nxt in (("PRP-100-", 25), ("ARF-100-", 15), ("AVN-200-", 55), ("RCV-100-", 12), ("EJC-100-", 12)):
         db.execute("INSERT INTO numbering (prefix, next_value, width) VALUES (?, ?, 3) "
                    "ON CONFLICT (prefix) DO UPDATE SET next_value = excluded.next_value", (prefix, nxt))
 
-    # Set clean descriptions & families for main engineering BOM parts
-    for pn, desc, mat, fam in (
-        ("CHS-100-000", "CHASSIS ASSEMBLY", "4130 Chromoly", "CHS"),
-        ("SUS-100-010", "FRONT UPRIGHT", "7075-T6", "SUS"),
-        ("SUS-100-020", "UPRIGHT SHAFT", "42CrMo4", "SUS"),
-        ("CHS-100-031", "BELLCRANK BRACKET", "6061-T6", "CHS"),
-        ("SUS-100-050", "PARALLEL KEY 28X16X100", "C45", "SUS"),
-    ):
-        iid = db.scalar("SELECT id FROM items WHERE part_number = ?", (pn,))
-        if iid:
-            db.update("items", iid, {"description": desc, "material": mat, "family": fam, "updated_at": db.now()})
-
-    # Build and release top-level Engineering BOM (eBOM) for CHS-100-000
-    asm_item_id = lifecycle.doc_or_404(asm_stl["id"])["item_id"]
-    bom_id = boms.create(maya["id"], asm_item_id, "A", source="solidworks", note="FSAE Car #42 baseline eBOM")
-    boms.set_lines(maya["id"], bom_id, [
-        {"part_number": "SUS-100-010", "qty": 1},
-        {"part_number": "SUS-100-020", "qty": 1},
-        {"part_number": "PWR-100-001", "qty": 1},
-        {"part_number": "CHS-100-031", "qty": 1},
-        {"part_number": "SUS-100-050", "qty": 1},
-        {"item_id": brg_id, "qty": 2},
-        {"item_id": cell_id, "qty": 2},
-        {"item_id": bolt_id, "qty": 8},
-        {"item_id": wsh_id, "qty": 8},
-    ])
-    db.update("boms", bom_id, {"state": "released", "updated_at": db.now()})
-    db.update("items", bh_id, {"updated_at": db.now()})
-
-    # --- Avionics-PCB: KiCad files promoted via Fast-Track mode by Avionics Lead ---
-    pcb = _put(rohan, f_avn, "AVN-100-001 BMS Master.kicad_pcb", _kicad_pcb_bytes("BMS Master 12S"),
-               comment="12S HV BMS master PCB layout", props={"Material": "FR4", "Description": "BMS MASTER PCB"})
-    _release(rohan, pcb["id"], "Avionics Lead fast-track release", material="FR4", description="BMS MASTER PCB")
-    sch = _put(rohan, f_avn, "AVN-100-002 BMS Master.kicad_sch", _kicad_sch_bytes("BMS Master 12S Schematic"),
-               comment="12S HV BMS master schematic", props={"Material": "KiCad", "Description": "BMS MASTER SCHEMATIC"})
-    _release(rohan, sch["id"], "Avionics Lead fast-track release", material="KiCad", description="BMS MASTER SCHEMATIC")
-
-    # --- Aero: STEP + released DXF ---
-    wing = _put(maya, f_aero, "AER-100-001 Front Wing Endplate.step",
-                _step_bytes("AER-100-001 Front Wing Endplate.step", "Maya Patel", "AER-100-001", "FRONT WING ENDPLATE"),
-                comment="2026 front wing endplate STEP",
-                props={"Material": "Carbon/Al", "Description": "FRONT WING ENDPLATE"})
-    _release(maya, wing["id"], "Fast-track aero prototype release", material="Carbon/Al", description="FRONT WING ENDPLATE")
-
-    diffuser = _put(maya, f_undertray, "AER-100-020 Undertray Diffuser Fin.dxf",
-                    W.flange(300, 220, 4, 10, 80, values=tb("AER-100-020", "DIFFUSER FIN", "Carbon/Al")),
-                    comment="CNC fixture profile for diffuser strake")
-    _release(elena, diffuser["id"])
-
-    # --- Change Orders: ECO-1 revises SUS-100-020 to rev D & SUS-100-010 to rev B ---
-    co1 = changes.create(
-        maya, "Increase pushrod shaft hub seat to Ø115",
-        reason="Field report: fretting at upright hub seat during endurance test",
-        description="Enlarge Ø110 hub seat to Ø115 h6 and check upright bore fit.",
-        doc_ids=[shaft["id"], upright["id"]],
-        approver_ids=[elena["id"]],
-    )
-    changes.revise_items(maya, co1)
-
-    co2 = changes.create(
-        maya, "Add BMS harness grommet on battery enclosure",
-        reason="Telemetry harness strain relief clearance",
-        doc_ids=[batt["id"]],
-        approver_ids=[elena["id"], alex["id"]],
-    )
-    assert co2 > 0
-
-    _seed_quality(maya, elena, alex, shaft, lifecycle.doc_or_404(key_doc["id"])["item_id"],
-                  bracket_doc, changes.co_or_404(co1)["number"])
-    _seed_item_master(alex)
-    _seed_change_requests(sam, bracket_doc)
-
+    itemmaster.add_oem(alex["id"], "STD", "Standard Aerospace Hardware")
     from .inputs import seed_demo as seed_inputs
     seed_inputs()

@@ -10,8 +10,7 @@ The rail on the left holds the main screens: **Home**, **Explorer** (folders and
 inputs and projects), **BOMs**, **Changes**, **Deviations** and **Library**
 (standard parts). Approvers and admins also see **Admin**.
 
-- **Search** from the top bar finds parts, files and changes by number, description or old number. Hinglish and
-  common spellings are understood ("bolt", "bolt hex", "nut-bolt"). See [language and locale](language-and-locale.md).
+- **Search** from the top bar finds parts, files and changes by number, description or old number. See [language and locale](language-and-locale.md).
 - **Favourites, saved views and pinned pages** keep the things you open often one click away. **Undo** reverses
   your last change where it can be undone safely. See [workbench](workbench.md).
 - **Theme, accent colour and text size** are under your name in the top bar. See [themes](themes.md).

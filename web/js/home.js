@@ -152,7 +152,31 @@ export async function renderHome(container, _m, _p, { setTitle }) {
       h('a', { class: 'small', style: { textTransform: 'none', letterSpacing: '0', fontWeight: 500 }, href: '#/files?view=recently_released' }, 'View all releases')),
     relHost);
 
-  mount(container, h('div', { class: 'wb-home' }, summary, subStrip, localBanner, actionBlock, relSection));
+  let healthBlock = null;
+  if (can('approver')) {
+    try {
+      const th = await get('/api/projects/health');
+      const over = th.overdue_deliverables || [];
+      const stale = th.stale_checkouts || [];
+      const longL = th.long_lead_alerts || [];
+      const totalAlerts = over.length + stale.length + longL.length;
+      if (totalAlerts > 0) {
+        healthBlock = h('section', { class: 'wb-action-slot', 'aria-label': 'Team Health and Bottlenecks' },
+          h('div', { class: 'wb-section-bar' },
+            h('span', null, 'Team Health & Bottlenecks'),
+            h('span', { class: 'badge quiet' }, totalAlerts)),
+          h('div', { class: 'page-pad col', style: { gap: '6px' } },
+            ...over.slice(0, 5).map(x => h('a', { class: 'small', href: `#/project/${x.project_id}` },
+              h('strong', null, 'Overdue Deliverable: '), `${x.project_code} · ${x.title} (${x.assignee_name || 'Unassigned'}, due ${x.due_date})`)),
+            ...stale.slice(0, 5).map(x => h('a', { class: 'small', href: `#/doc/${x.id}` },
+              h('strong', null, 'Stale Check-out (>72h): '), `${x.filename} (${x.locked_by_name || 'Locked'})`)),
+            ...longL.slice(0, 5).map(x => h('a', { class: 'small', href: `#/project/${x.project_id}` },
+              h('strong', null, 'Long-Lead Not Ordered: '), `${x.project_code} · ${x.part_number} (${x.lead_time_days}d lead vs ${x.days_remaining}d to ${x.stage_gate || 'gate'})`))));
+      }
+    } catch (e) { /* non-fatal */ }
+  }
+
+  mount(container, h('div', { class: 'wb-home' }, summary, subStrip, localBanner, healthBlock, actionBlock, relSection));
 
   grids.push(mountGrid(relHost, {
     rowData: releases,

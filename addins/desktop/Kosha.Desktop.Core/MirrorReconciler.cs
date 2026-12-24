@@ -35,11 +35,37 @@ namespace Kosha.Desktop.Core
     {
         public string WorkspaceRoot { get; }
         public WorkspaceStateStore State { get; }
+        public HashSet<string> AllowedSyncPrefixes { get; } = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         public MirrorReconciler(string workspaceRoot, WorkspaceStateStore state)
         {
             WorkspaceRoot = Path.GetFullPath(workspaceRoot);
             State = state ?? throw new ArgumentNullException(nameof(state));
+        }
+
+        public void SetSyncScope(IEnumerable<string> relativePrefixes)
+        {
+            AllowedSyncPrefixes.Clear();
+            if (relativePrefixes == null) return;
+            foreach (var p in relativePrefixes)
+            {
+                var norm = WorkspaceStateStore.NormalizeRel(p).Trim('/');
+                if (!string.IsNullOrEmpty(norm)) AllowedSyncPrefixes.Add(norm);
+            }
+        }
+
+        public bool IsInSyncScope(string relativePath)
+        {
+            if (AllowedSyncPrefixes.Count == 0) return true; // unset => full sync (backward-compatible)
+            var norm = WorkspaceStateStore.NormalizeRel(relativePath).Trim('/');
+            if (string.IsNullOrEmpty(norm)) return true;
+            foreach (var prefix in AllowedSyncPrefixes)
+            {
+                if (norm.Equals(prefix, StringComparison.OrdinalIgnoreCase) ||
+                    norm.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase))
+                    return true;
+            }
+            return false;
         }
 
         public string ResolveLocalPath(string relativePath)

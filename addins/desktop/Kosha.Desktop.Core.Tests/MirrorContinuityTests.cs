@@ -103,8 +103,26 @@ namespace Kosha.Desktop.Core.Tests
             Assert.That(TempFileFilter.IsIgnored("Electronics/fp-info-cache"), Is.True);
             Assert.That(TempFileFilter.IsIgnored("Docs/Thumbs.db"), Is.True);
             Assert.That(TempFileFilter.IsIgnored("Docs/.DS_Store"), Is.True);
+            Assert.That(TempFileFilter.IsIgnored("Projects/PRJ-01/Propulsion/sim.rst"), Is.True);
+            Assert.That(TempFileFilter.IsIgnored("Projects/PRJ-01/Propulsion/thermal.rth"), Is.True);
+            Assert.That(TempFileFilter.IsIgnored("Projects/PRJ-01/Airframe/cfd.cas"), Is.True);
+            Assert.That(TempFileFilter.IsIgnored("Projects/PRJ-01/Airframe/cfd.dat"), Is.True);
+            Assert.That(TempFileFilter.IsIgnored("Projects/PRJ-01/Airframe/abaqus.odb"), Is.True);
+            Assert.That(TempFileFilter.IsIgnored("Projects/PRJ-01/Airframe/wing_files/dp0/SYS/MECH/file.rst"), Is.True);
+            Assert.That(TempFileFilter.IsIgnored("Projects/PRJ-01/Airframe/wing_files/dp1/FFF/Fluent/case.gz"), Is.True);
             Assert.That(TempFileFilter.IsIgnored("Chassis/Upright.sldprt"), Is.False);
             Assert.That(TempFileFilter.IsIgnored("Electronics/BMS.kicad_pcb"), Is.False);
+        }
+
+        [Test]
+        public void MirrorReconciler_SyncScope_Filters_To_Assigned_Project_Subsystem_And_Common_Library()
+        {
+            Assert.That(reconciler.IsInSyncScope("Projects/PRJ-01/Avionics/BMS.kicad_pcb"), Is.True);
+            reconciler.SetSyncScope(new[] { "Projects/PRJ-01/Avionics", "Common-Library" });
+            Assert.That(reconciler.IsInSyncScope("Projects/PRJ-01/Avionics/BMS.kicad_pcb"), Is.True);
+            Assert.That(reconciler.IsInSyncScope("Common-Library/Fasteners/M6.sldprt"), Is.True);
+            Assert.That(reconciler.IsInSyncScope("Projects/PRJ-02/Propulsion/Nozzle.sldprt"), Is.False);
+            Assert.That(reconciler.IsInSyncScope("Projects/PRJ-01/Airframe/Tube.sldprt"), Is.False);
         }
 
         [Test]

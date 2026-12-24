@@ -18,7 +18,7 @@ export async function renderAdmin(container, _m, params, { setTitle }) {
   const draw = async () => {
     while (cleanups.length) { try { cleanups.pop()(); } catch (e) { /* ignore */ } }
     const items = S.user.role === 'admin'
-      ? [['users', 'Users'], ['access', 'Access'], ['rules', 'Numbering & revisions'], ['hygiene', 'Vault Hygiene'], ['datacards', 'Data Cards'], ['approvals', 'Approval routes'], ['cad', 'CAD conversion'], ['addins', 'Add-ins'], ['webhooks', 'Webhooks'], ['security', 'Sign-in & sessions'], ['backups', 'Backups'], ['packs', 'Packs'], ['notify', 'Notifications'], ['ai', 'AI assistant'], ['audit', 'Audit log']]
+      ? [['users', 'Users'], ['access', 'Access'], ['features', 'Features'], ['rules', 'Numbering & revisions'], ['hygiene', 'Vault Hygiene'], ['datacards', 'Data Cards'], ['approvals', 'Approval routes'], ['cad', 'CAD conversion'], ['addins', 'Add-ins'], ['webhooks', 'Webhooks'], ['security', 'Sign-in & sessions'], ['backups', 'Backups'], ['packs', 'Packs'], ['notify', 'Notifications'], ['ai', 'AI assistant'], ['audit', 'Audit log']]
       : [['review', 'Access review'], ['hygiene', 'Vault Hygiene'], ['audit', 'Audit log']];
     const body = h('div', { class: `admin-body ${tab === 'audit' ? 'flush' : ''}` });
     mount(container, h('div', { class: 'admin-shell' },
@@ -27,6 +27,7 @@ export async function renderAdmin(container, _m, params, { setTitle }) {
       body));
     if (tab === 'users') await users(body, draw);
     if (tab === 'access') await accessTab(body);
+    if (tab === 'features') await featuresTab(body);
     if (tab === 'review') await reviewTab(body);
     if (tab === 'rules') await rules(body);
     if (tab === 'hygiene') await hygieneTab(body);
@@ -487,4 +488,61 @@ export async function renderSearch(container, _m, params, { setTitle }) {
         h('table', { class: 'tbl' }, h('tbody', null, r.changes.map(c => h('tr', { class: 'clickable', onclick: () => { location.hash = `#/change/${c.id}`; } },
           h('td', { class: 'mono' }, c.number), h('td', null, c.title), h('td', null, h('span', { class: `chip st-${c.state}` }, c.state))))))) : null)));
   void can;
+}
+
+async function featuresTab(body) {
+  const data = await get('/api/admin/features');
+  const f = { ...(data.features || {}) };
+  const items = [
+    ['ecrs', 'Change Requests (ECRs)', 'Show optional ECR intake screen alongside Review Pins and ECOs.'],
+    ['standin_delegation', 'Stand-in Delegation', 'Allow approvers to appoint a colleague while away.'],
+    ['oem_refs', 'OEM Cross-References', 'Show external OEM maker/model cross-reference table on item pages.'],
+    ['transmittals', 'Vendor Transmittals', 'Enable formal numbered vendor transmittal packages.'],
+    ['office_addin', 'Office Add-in Integration', 'Expose Word/Excel/PowerPoint task pane options.'],
+  ];
+  const boxes = {};
+  for (const [k] of items) {
+    boxes[k] = h('input', { type: 'checkbox', checked: Boolean(f[k]) });
+  }
+  const gatesInput = h('textarea', {
+    class: 'input',
+    rows: 2,
+    value: (data.stage_gates || []).join(', '),
+    placeholder: 'Concept, SRR, PDR, CDR, FRR, Test / Validation, Closed / Handed Over',
+  });
+  mount(body, h('div', { class: 'page-pad col', style: { gap: '16px', maxWidth: '760px' } },
+    h('section', { class: 'panel' },
+      h('div', { class: 'panel-h' }, h('h2', null, 'Optional Features')),
+      h('div', { class: 'panel-b col', style: { gap: '10px' } },
+        h('p', { class: 'small muted', style: { margin: 0 } }, 'Keep advanced features off by default for a clean, focused workspace. Core Review Pins, ECOs/Revise, and Deviations stay enabled.'),
+        ...items.map(([k, lbl, desc]) => h('label', { class: 'row', style: { gap: '10px', alignItems: 'flex-start' } },
+          boxes[k],
+          h('div', null, h('div', null, h('strong', null, lbl)), h('div', { class: 'small muted' }, desc)))),
+        h('div', null, h('button', {
+          class: 'btn primary sm',
+          onclick: async () => {
+            const payload = {};
+            for (const [k] of items) payload[k] = boxes[k].checked;
+            try {
+              const res = await put('/api/admin/features', payload);
+              S.features = res.features;
+              toast('Features saved. Refresh to update navigation menu.', 'ok');
+            } catch (e) { fail(e); }
+          },
+        }, 'Save features')))),
+    h('section', { class: 'panel' },
+      h('div', { class: 'panel-h' }, h('h2', null, 'Project Stage Gates')),
+      h('div', { class: 'panel-b col', style: { gap: '10px' } },
+        h('p', { class: 'small muted', style: { margin: 0 } }, 'Comma-separated list of custom stage gates shown on project pages.'),
+        gatesInput,
+        h('div', null, h('button', {
+          class: 'btn primary sm',
+          onclick: async () => {
+            const list = gatesInput.value.split(',').map(s => s.trim()).filter(Boolean);
+            try {
+              await put('/api/admin/stage-gates', { stage_gates: list });
+              toast('Stage gates saved.', 'ok');
+            } catch (e) { fail(e); }
+          },
+        }, 'Save stage gates'))))));
 }
