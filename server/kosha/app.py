@@ -101,11 +101,14 @@ async def health(request):
 
 
 def create_app() -> Starlette:
+    manuals_dir = config.STATIC_DIR.parent / "docs" / "manuals"
     routes = list(web.routes) + [
         Route("/api/health", health),
         Route("/", index),
         Mount("/static", app=_RevalidatingStaticFiles(directory=str(config.STATIC_DIR)), name="static"),
     ]
+    if manuals_dir.is_dir():
+        routes.append(Mount("/docs/manuals", app=StaticFiles(directory=str(manuals_dir)), name="manuals"))
 
     async def not_found(request, exc):
         if request.url.path.startswith("/api/"):

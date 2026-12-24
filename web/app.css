@@ -2871,3 +2871,66 @@ dialog.palette { width: min(600px, 94vw); margin-top: 12vh; }
   color: var(--obs);
 }
 .dc-lock-strip .fs-audit-link { margin-left: auto; }
+
+/* ------------------------------------------------------------ 4-Tab Engineering Reference Drawer (? / F1) */
+.help-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  min-height: 360px;
+}
+.help-tabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel-2);
+  margin: -12px -16px 12px;
+  padding: 0 12px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.help-tabs button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 9px 12px;
+  margin-bottom: -1px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.help-tabs button:hover { color: var(--ink); background: var(--row-hover); }
+.help-tabs button[aria-selected="true"] { color: var(--ink); font-weight: 600; border-bottom-color: var(--accent); }
+.help-body { flex: 1; min-height: 0; }
+.help-sec-h {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-2);
+}
+.help-ol {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.help-manuals {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  background: var(--panel);
+}
+.help-manual-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line-2);
+}
+.help-manual-row:last-child { border-bottom: 0; }
