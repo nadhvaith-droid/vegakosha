@@ -5,6 +5,7 @@
 ## Core Reference (Start Here)
 
 - [`../README.md`](../README.md): VEGAKosha overview, quick start (`demo`/`demo`), desktop build, deployment summary, and upstream attribution.
+- [`../VEGAKosha_User_Manual.pdf`](../VEGAKosha_User_Manual.pdf): **printable 14-page User Manual PDF** covering transition from legacy drives, first-time setup, SolidWorks + KiCad workflows, releases, BOMs/ECOs, troubleshooting, and 1-page cheat sheet.
 - [`FEATURES_AND_TECHNICAL_SPEC.md`](FEATURES_AND_TECHNICAL_SPEC.md): **complete technical specification** of every implemented feature, API route module (40), database migration (47), UI module (47), Desktop/SolidWorks bridge, and zero-AI workflow upgrade.
 - [`DEPLOYMENT_ARCHITECTURE_AND_RULES.md`](DEPLOYMENT_ARCHITECTURE_AND_RULES.md): **production architecture** (`https://pdm.teamvega.space`, Azure `/opt/kosha/app/`, Caddy, Hot SSD + Cold 5 TB Google Drive), CI/CD rollback, hard rules for engineers/LLMs, and the 22-item `kosha` vs `VEGAKosha` naming-conflicts registry.
 

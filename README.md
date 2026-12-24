@@ -139,6 +139,7 @@ dotnet test ../addins/desktop/Kosha.Desktop.Core.Tests
 
 ## Documentation Index
 
+- **[`VEGAKosha_User_Manual.pdf`](VEGAKosha_User_Manual.pdf)** — Printable 14-page **User Manual PDF** (day-zero setup, SolidWorks + KiCad workflows, releases, BOMs, ECOs, troubleshooting, and cheat sheet)
 - **[`docs/FEATURES_AND_TECHNICAL_SPEC.md`](docs/FEATURES_AND_TECHNICAL_SPEC.md)** — Complete technical specification of all features, APIs, migrations, UI modules, and add-ins
 - **[`docs/DEPLOYMENT_ARCHITECTURE_AND_RULES.md`](docs/DEPLOYMENT_ARCHITECTURE_AND_RULES.md)** — Production topology, CI/CD rollback, hard rules for engineers/LLMs, and naming-conflicts registry
 - **[`docs/README.md`](docs/README.md)** — Full documentation directory (user guide, admin guide, security, BOMs, desktop, OIDC, AI, themes)
