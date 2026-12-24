@@ -231,3 +231,50 @@ def test_closed_team_google_sso_guardrail(kdb):
     u_inv = directory.complete_sign_in(GOOGLE, invited, "203.0.113.7", override_role="viewer")
     assert u_inv["username"] == "meera" and u_inv["role"] == "viewer"
     assert directory.is_linked(u_inv["id"])
+
+
+def test_pending_link_matches_exact_email_without_cross_domain_claim(kdb):
+    from kosha.addins import registry
+    registry.discover()
+    GOOGLE = "org.kosha.oauth-google"
+
+    uid = _local_user("alice", role="engineer")
+    directory.link(uid, GOOGLE, "alice@iitkgp.ac.in", None)
+
+    # Different email domain with same local-part username cannot claim the pending link.
+    wrong_domain = Identity(
+        external_id="google:alice-gmail",
+        username="alice",
+        full_name="Alice Gmail",
+        email="alice@gmail.com",
+        groups=("oauth:google", "domain:gmail.com"),
+    )
+    with pytest.raises(directory.Refused) as exc:
+        directory.complete_sign_in(GOOGLE, wrong_domain, "203.0.113.8")
+    assert exc.value.code == "no_kosha_account"
+    assert not directory.is_linked(uid)
+
+    # Spoofed username equal to the pending email with a different verified email cannot claim it either.
+    spoofed = Identity(
+        external_id="google:alice-spoof",
+        username="alice@iitkgp.ac.in",
+        full_name="Alice Spoof",
+        email="evil@gmail.com",
+        groups=("oauth:google", "domain:gmail.com"),
+    )
+    with pytest.raises(directory.Refused) as exc2:
+        directory.complete_sign_in(GOOGLE, spoofed, "203.0.113.9")
+    assert exc2.value.code == "no_kosha_account"
+    assert not directory.is_linked(uid)
+
+    # Exact case-insensitive email match completes the link and preserves role.
+    real_alice = Identity(
+        external_id="google:alice-kgp",
+        username="alice",
+        full_name="Alice KGP",
+        email="ALICE@IITKGP.AC.IN",
+        groups=("oauth:google", "domain:iitkgp.ac.in"),
+    )
+    u = directory.complete_sign_in(GOOGLE, real_alice, "203.0.113.10")
+    assert u["id"] == uid and u["role"] == "engineer"
+    assert directory.is_linked(uid)

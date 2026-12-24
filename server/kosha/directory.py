@@ -302,10 +302,19 @@ def _complete(provider_id: str, pname: str, ident: Identity, override_role: str 
     with db.tx():
         row = db.one("SELECT * FROM user_identities WHERE provider = ? AND external_id = ? AND unlinked_at IS NULL",
                      (provider_id, ident.external_id))
-        if row is None:     # a link an admin prepared by name, waiting for this first sign-in
-            row = db.one("SELECT * FROM user_identities WHERE provider = ? AND external_id IS NULL "
-                         "AND directory_username = ? COLLATE NOCASE AND unlinked_at IS NULL",
-                         (provider_id, ident.username))
+        if row is None:     # a link an admin prepared by email or user name, waiting for this first sign-in
+            email_val = (ident.email or "").strip()
+            if email_val:
+                row = db.one("SELECT * FROM user_identities WHERE provider = ? AND external_id IS NULL "
+                             "AND directory_username = ? COLLATE NOCASE AND unlinked_at IS NULL",
+                             (provider_id, email_val))
+            if row is None and ident.username:
+                # Never let a username claim an email-formatted pending link when a different email is present.
+                cand = db.one("SELECT * FROM user_identities WHERE provider = ? AND external_id IS NULL "
+                              "AND directory_username = ? COLLATE NOCASE AND unlinked_at IS NULL",
+                              (provider_id, ident.username))
+                if cand is not None and not (email_val and "@" in (cand["directory_username"] or "")):
+                    row = cand
             if row is not None:
                 db.execute("UPDATE user_identities SET external_id = ? WHERE id = ?", (ident.external_id, row["id"]))
         if row is not None:

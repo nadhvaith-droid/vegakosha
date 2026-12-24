@@ -196,7 +196,7 @@ export async function userDirectoryDialog(u) {
     const d = await get(`/api/users/${u.id}/directory`);
     const usable = d.providers.filter(p => !d.links.some(l => l.provider === p.id));
     const who = h('select', { class: 'input', id: 'ud-p' }, usable.map(p => h('option', { value: p.id }, p.name + (p.ready ? '' : ' (not in use yet)'))));
-    const name = h('input', { class: 'input', id: 'ud-n', value: u.username, autocomplete: 'off' });
+    const name = h('input', { class: 'input', id: 'ud-n', value: u.username, placeholder: 'e.g. alice@iitkgp.ac.in', autocomplete: 'off' });
     const why = d.local_admin ? 'The built-in admin account stays a local account, so someone can always sign in when the directory is down.'
       : !d.providers.length ? 'No sign-in add-in is installed.'
         : !usable.length ? 'This user is already linked to every sign-in add-in.' : '';
@@ -219,7 +219,8 @@ export async function userDirectoryDialog(u) {
         'Linking keeps this VEGAKosha account, its history and its work. From the person\'s next sign-in through the directory, they sign in there and their VEGAKosha password is no longer used; their role follows their groups when that is switched on under Sign-in & sessions.')),
       h('div', { class: 'form-grid' },
         h('div', { class: 'field' }, h('label', { for: 'ud-p' }, 'Directory'), usable.length ? who : h('span', { class: 'hint' }, why || '')),
-        h('div', { class: 'field' }, h('label', { for: 'ud-n' }, 'User name in the directory'), name)),
+        h('div', { class: 'field' }, h('label', { for: 'ud-n' }, 'Directory user name or email'), name,
+          h('span', { class: 'hint small muted' }, 'For Google sign-in, enter the full Google email address (exact match).'))),
       h('div', null, linkBtn, why ? h('span', { class: 'hint small muted', style: { marginLeft: '10px' } }, why) : null));
   };
   dialog({ title: `Directory account of ${u.full_name}`, body, wide: true, actions: [{ label: 'Close' }] });
