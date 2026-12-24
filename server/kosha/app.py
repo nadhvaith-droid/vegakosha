@@ -14,7 +14,7 @@ from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from . import addins, config, db, notify_outbox, publish, security, sessions, web
+from . import addins, config, db, legal, notify_outbox, publish, security, sessions, web
 from .apisafety import ApiMiddleware
 from .headers import SecurityHeadersMiddleware
 from .api import load_all as _load_api
@@ -104,6 +104,8 @@ def create_app() -> Starlette:
     manuals_dir = config.STATIC_DIR.parent / "docs" / "manuals"
     routes = list(web.routes) + [
         Route("/api/health", health),
+        Route("/privacy", legal.privacy),
+        Route("/terms", legal.terms),
         Route("/", index),
         Mount("/static", app=_RevalidatingStaticFiles(directory=str(config.STATIC_DIR)), name="static"),
     ]

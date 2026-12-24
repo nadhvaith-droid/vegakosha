@@ -364,7 +364,11 @@ function renderLogin(message = '') {
         h('img', { class: 'login-logo', src: isDark ? '/static/brand/kosha-logo-dark.svg?v=20261206h' : '/static/brand/kosha-logo-primary.svg?v=20261206h', alt: 'VEGAKosha', width: 168, height: 40 }),
         h('span', { class: 'wordmark' }, 'PLM')),
       form,
-      h('div', { class: 'login-foot' }, 'VEGAKosha PLM'))));
+      h('div', { class: 'login-foot' },
+        'VEGAKosha PLM · ',
+        h('a', { href: '/privacy', target: '_blank', rel: 'noopener' }, 'Privacy'),
+        ' · ',
+        h('a', { href: '/terms', target: '_blank', rel: 'noopener' }, 'Terms')))));
   providerChoices(choices, subtitle);
   setTimeout(() => user.focus(), 50);
 }
