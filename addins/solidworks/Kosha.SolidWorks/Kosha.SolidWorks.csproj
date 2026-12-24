@@ -20,7 +20,7 @@
     <SolidWorksDir Condition="'$(SolidWorksDir)' == ''">C:\Program Files\SOLIDWORKS Corp\SOLIDWORKS</SolidWorksDir>
   </PropertyGroup>
   <ItemGroup>
-    <Content Include="kosha*.bmp;kosha_tp_*.png">
+    <Content Include="kosha*.bmp;kosha_tp_*.png;kosha_cmd_strip_*.png">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
   </ItemGroup>

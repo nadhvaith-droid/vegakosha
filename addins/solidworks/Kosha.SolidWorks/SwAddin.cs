@@ -92,13 +92,40 @@ namespace Kosha.SolidWorks
                     ref errors);
                 if (grp == null) return;
 
+                string[] mainHiDpi =
+                {
+                    Path.Combine(dir, "kosha_tp_20.png"),
+                    Path.Combine(dir, "kosha_tp_32.png"),
+                    Path.Combine(dir, "kosha_tp_40.png"),
+                    Path.Combine(dir, "kosha_tp_64.png"),
+                    Path.Combine(dir, "kosha_tp_96.png"),
+                    Path.Combine(dir, "kosha_tp_128.png"),
+                };
+                string[] stripHiDpi =
+                {
+                    Path.Combine(dir, "kosha_cmd_strip_20.png"),
+                    Path.Combine(dir, "kosha_cmd_strip_32.png"),
+                    Path.Combine(dir, "kosha_cmd_strip_40.png"),
+                    Path.Combine(dir, "kosha_cmd_strip_64.png"),
+                    Path.Combine(dir, "kosha_cmd_strip_96.png"),
+                    Path.Combine(dir, "kosha_cmd_strip_128.png"),
+                };
+                bool hasMainHiDpi = true;
+                foreach (var p in mainHiDpi) if (!File.Exists(p)) { hasMainHiDpi = false; break; }
+                bool hasStripHiDpi = true;
+                foreach (var p in stripHiDpi) if (!File.Exists(p)) { hasStripHiDpi = false; break; }
+
                 string main20 = Path.Combine(dir, "kosha_20.bmp");
                 string main32 = Path.Combine(dir, "kosha_32.bmp");
                 string strip20 = Path.Combine(dir, "kosha_strip_20.bmp");
                 string strip32 = Path.Combine(dir, "kosha_strip_32.bmp");
-                if (File.Exists(main20) && File.Exists(main32))
+                if (hasMainHiDpi)
+                    grp.MainIconList = mainHiDpi;
+                else if (File.Exists(main20) && File.Exists(main32))
                     grp.MainIconList = new[] { main20, main32 };
-                if (File.Exists(strip20) && File.Exists(strip32))
+                if (hasStripHiDpi)
+                    grp.IconList = stripHiDpi;
+                else if (File.Exists(strip20) && File.Exists(strip32))
                     grp.IconList = new[] { strip20, strip32 };
 
                 int opt = (int)(swCommandItemType_e.swMenuItem | swCommandItemType_e.swToolbarItem);
@@ -137,7 +164,14 @@ namespace Kosha.SolidWorks
 
                 foreach (int dt in docTypes)
                 {
-                    var tab = cmdMgr.GetCommandTab(dt, "VEGAKosha") ?? cmdMgr.AddCommandTab(dt, "VEGAKosha");
+                    // Remove any persisted tab from prior SolidWorks sessions so CommandTabBoxes never accumulate
+                    var existing = cmdMgr.GetCommandTab(dt, "VEGAKosha");
+                    if (existing != null)
+                    {
+                        cmdMgr.RemoveCommandTab(existing);
+                        SafeRelease(existing);
+                    }
+                    var tab = cmdMgr.AddCommandTab(dt, "VEGAKosha");
                     if (tab == null) continue;
                     var box = tab.AddCommandTabBox();
                     box?.AddCommands(cmdIds, textStyles);
@@ -187,7 +221,25 @@ namespace Kosha.SolidWorks
         {
             try
             {
-                if (cmdMgr != null) cmdMgr.RemoveCommandGroup2(CmdGroupId, true);
+                if (cmdMgr != null)
+                {
+                    int[] docTypes =
+                    {
+                        (int)swDocumentTypes_e.swDocPART,
+                        (int)swDocumentTypes_e.swDocASSEMBLY,
+                        (int)swDocumentTypes_e.swDocDRAWING,
+                    };
+                    foreach (int dt in docTypes)
+                    {
+                        var tab = cmdMgr.GetCommandTab(dt, "VEGAKosha");
+                        if (tab != null)
+                        {
+                            cmdMgr.RemoveCommandTab(tab);
+                            SafeRelease(tab);
+                        }
+                    }
+                    cmdMgr.RemoveCommandGroup2(CmdGroupId, true);
+                }
             }
             catch (Exception) { }
             try

@@ -55,6 +55,7 @@ namespace SolidWorks.Interop.sldworks
         ICommandGroup CreateCommandGroup2(int UserID, string Title, string ToolTip, string Hint, int Position, bool IgnorePreviousVersion, ref int Errors);
         CommandTab GetCommandTab(int DocumentType, string TabName);
         CommandTab AddCommandTab(int DocumentType, string TabName);
+        bool RemoveCommandTab(CommandTab TabToRemove);
         int RemoveCommandGroup2(int UserID, bool RuntimeOnly);
     }
 
