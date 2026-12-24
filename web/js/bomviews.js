@@ -23,7 +23,7 @@ export async function renderBomView(container, [id], params, { setTitle }) {
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'BOM view' }, VIEWS.map(([k, l]) =>
     h('button', { 'aria-pressed': String(st.view === k), disabled: k === 'as_built' && !machines.length, title: k === 'as_built' && !machines.length ? 'No machine of this part has been recorded yet' : '', onclick: () => { st.view = k; go(); } }, l)));
   const dateIn = h('input', { class: 'input', type: 'date', value: st.date, 'aria-label': 'Date', style: { width: 'auto' }, onchange: e => { st.date = e.target.value; go(); } });
-  const serialSel = h('select', { class: 'input', 'aria-label': 'Machine serial number', style: { width: 'auto' }, onchange: e => { st.serial = e.target.value; go(); } },
+  const serialSel = h('select', { class: 'input', 'aria-label': 'Unit serial number', style: { width: 'auto' }, onchange: e => { st.serial = e.target.value; go(); } },
     machines.map(m => h('option', { value: m.serial, selected: m.serial === st.serial }, `${m.serial}${m.customer ? ' · ' + m.customer : ''}`)));
   const costBox = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: st.cost, onchange: e => { st.cost = e.target.checked; go(); } }), 'Show cost');
 
@@ -154,7 +154,7 @@ export async function renderMachines(container, _m, params, { setTitle }) {
   q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(draw, 250); });
   mount(container, h('div', { class: 'page-pad' },
     h('div', { class: 'page-head' }, h('div', { style: { flex: 1 } }, h('h1', null, 'Machines'),
-      h('div', { class: 'sub' }, 'The installed base: every machine delivered, its serial number, customer and the BOM it was built with.')),
+      h('h1', null, 'Installed machines')),
     can('engineer') ? h('button', { class: 'btn primary', onclick: () => newMachine(draw) }, icon('plus', 16), 'Record a machine') : null),
     h('div', { style: { marginBottom: '12px' } }, q),
     h('div', { class: 'panel', style: { overflow: 'auto' } }, h('table', { class: 'tbl' },

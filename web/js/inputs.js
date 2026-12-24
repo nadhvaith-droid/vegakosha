@@ -2,7 +2,7 @@
 // Inputs library (reference material per part or per project) and the project pages.
 import {
   S, h, mount, clear, append, icon, get, post, put, patch, del, upload, toast, fail, dialog, confirmDlg, fmtDate, fmtSize,
-  ago, store, can, debounce,
+  ago, store, can, debounce, makeSplitter,
 } from './core.js';
 import { favButton } from './workbench.js';
 import { mountGrid, isoDate } from './grid.js';
@@ -368,7 +368,12 @@ function library(root, opts = {}) {
   const filters = h('aside', { class: 'inp-filters', 'aria-label': 'Filters' });
   const results = h('div', { class: 'inp-results' });
   const preview = h('aside', { class: 'inp-preview', 'aria-label': 'Preview' });
-  const body = h('div', { class: 'inp-body' }, filters, results, preview);
+  const body = h('div', { class: 'inp-body' });
+  const filterSep = makeSplitter({ key: 'inp-filters', cssVar: '--inp-filter-w', container: body, defaultPx: 230, min: 160, max: 360 });
+  filterSep.classList.add('splitter-inp-f');
+  const pvSep = makeSplitter({ key: 'inp-preview', cssVar: '--inp-pv-w', container: body, defaultPx: 360, min: 260, max: 560, invert: true });
+  pvSep.classList.add('splitter-inp-p');
+  body.append(filters, filterSep, results, pvSep, preview);
   const drop = h('div', { class: 'inp-drop', hidden: true }, icon('upload', 34), 'Drop files to add them as inputs');
   const eng = can('engineer');
   const addBtns = eng ? [
@@ -469,13 +474,13 @@ function library(root, opts = {}) {
     if (!f) return;
     const tagSearch = tagPicker('if-tag', st.tag.map(t => f.tag.find(x => x.key === t)?.label || t),
       chosen => { st.tag = chosen.map(c => c.label.toLowerCase()); st.offset = 0; load(); });
-    const tagBox = h('div', { class: 'inp-facet' }, h('h3', null, 'Tags'),
+    const tagBox = (f.tag.length || st.tag.length) ? h('div', { class: 'inp-facet' }, h('h3', null, 'Tags'),
       h('div', { class: 'inp-tags' }, f.tag.slice(0, 24).map(t => {
         const on = st.tag.includes(t.key);
         return h('button', { class: 'inp-tag', 'aria-pressed': String(on), onclick: () => { st.tag = on ? st.tag.filter(x => x !== t.key) : [...st.tag, t.key]; st.offset = 0; load(); } },
           t.label, h('span', { class: 'n' }, t.n));
       })),
-      f.tag.length > 24 || st.tag.some(t => !f.tag.slice(0, 24).find(x => x.key === t)) ? tagSearch.el : null);
+      f.tag.length > 24 || st.tag.some(t => !f.tag.slice(0, 24).find(x => x.key === t)) ? tagSearch.el : null) : null;
     const projSel = h('select', { class: 'input', 'aria-label': 'Project' }, h('option', { value: '' }, 'All projects'),
       f.project.map(x => h('option', { value: x.key, selected: String(st.project) === String(x.key) }, `${x.label}: ${x.name} (${x.n})`)));
     if (st.project && !f.project.some(x => String(x.key) === String(st.project))) projSel.appendChild(h('option', { value: st.project, selected: true }, `Project ${st.project}`));
@@ -499,7 +504,10 @@ function library(root, opts = {}) {
       tagBox,
       fixed.project ? null : h('div', { class: 'inp-facet' }, h('h3', null, 'Project'), projSel),
       fixed.item ? null : h('div', { class: 'inp-facet' }, h('h3', null, 'Part'), item.el),
-      h('div', { class: 'inp-facet' }, h('h3', null, 'Date'), h('div', { class: 'col', style: { gap: '4px' } }, from, to)),
+      h('div', { class: 'inp-facet' }, h('h3', null, 'Date'),
+        h('div', { class: 'col', style: { gap: '4px' } },
+          h('label', { class: 'small muted' }, 'From', from),
+          h('label', { class: 'small muted' }, 'To', to))),
       h('div', { class: 'inp-facet' }, h('h3', null, 'Added by'), bySel),
       eng ? h('div', { class: 'inp-facet' }, h('label', { title: 'Deleted inputs you added (approvers see all of them); they can be restored.' }, deletedBox, 'Show deleted inputs')) : null]);
   }
@@ -526,18 +534,19 @@ function library(root, opts = {}) {
     const allSel = d.inputs.length && d.inputs.every(i => st.sel.has(i.id));
     const selAll = h('input', { type: 'checkbox', checked: allSel, 'aria-label': 'Select all on this page', disabled: !eng, title: eng ? 'Select all on this page' : ENG_WHY });
     selAll.addEventListener('change', () => { for (const i of d.inputs) { if (selAll.checked) st.sel.add(i.id); else st.sel.delete(i.id); } drawBulk(); markSel(); });
-    results.appendChild(h('div', { class: 'inp-count' }, h('label', { class: 'check small' }, selAll, 'All'),
-      h('span', null, d.total ? `${first}–${last} of ${plural(d.total, 'input')}` : ''),
-      d.terms.length ? h('span', null, 'for ', d.terms.map((t, k) => [k ? ' + ' : '', h('b', null, t)])) : null,
-      st.deleted ? h('span', { class: 'chip st-failed' }, 'Deleted inputs') : null));
+    if (d.inputs.length) {
+      results.appendChild(h('div', { class: 'inp-count' }, h('label', { class: 'check small' }, selAll, 'All'),
+        h('span', null, `${first}–${last} of ${plural(d.total, 'input')}`),
+        d.terms.length ? h('span', null, 'for ', d.terms.map((t, k) => [k ? ' + ' : '', h('b', null, t)])) : null,
+        st.deleted ? h('span', { class: 'chip st-failed' }, 'Deleted inputs') : null));
+    }
     if (!d.inputs.length) {
       const filtered = st.q || st.kind.length || st.type.length || st.tag.length || st.project || st.item || st.by || st.from || st.to;
       results.appendChild(h('div', { class: 'inp-empty' }, icon('layers', 34),
-        h('b', null, filtered ? 'Nothing matches.' : st.deleted ? 'No deleted inputs.' : 'No inputs yet.'),
-        h('span', null, filtered ? 'Try fewer words or clear some filters. Search also finds words inside PDFs, Office files and photos once their text has been read.'
-          : 'Drop benchmarks, requirements, datasheets, photos or any other files here, or add a web link or a note.'),
-        !filtered && eng ? h('div', { class: 'row' }, h('button', { class: 'btn primary', onclick: () => pickFiles(fs => addFiles(fs)) }, icon('upload', 16), 'Add files'),
-          h('button', { class: 'btn', onclick: () => linkOrNoteDialog(uploadDefaults(), () => load()) }, icon('link', 16), 'Add link or note')) : null));
+        h('b', null, filtered ? 'Nothing matches' : st.deleted ? 'No deleted inputs' : 'No inputs yet'),
+        !filtered && eng && !opts.compact ? h('div', { class: 'row' },
+          h('button', { class: 'btn primary sm', onclick: () => pickFiles(fs => addFiles(fs)) }, icon('upload', 15), 'Add files'),
+          h('button', { class: 'btn sm', onclick: () => linkOrNoteDialog(uploadDefaults(), () => load()) }, icon('link', 15), 'Add link or note')) : null));
       return;
     }
     const pick = inp => {
@@ -682,8 +691,7 @@ function library(root, opts = {}) {
     clear(preview);
     if (opts.compact) return;
     if (!st.focus) {
-      preview.appendChild(h('div', { class: 'body' }, h('p', { class: 'muted small', style: { margin: 0 } },
-        'Click an input to preview it here. Double-click opens it. ', eng ? 'Drag files from your computer anywhere on this page to add them.' : '')));
+      preview.appendChild(h('div', { class: 'body' }, h('p', { class: 'muted small', style: { margin: 0 } }, 'No input selected')));
       return;
     }
     const id = st.focus;
@@ -1043,10 +1051,9 @@ export async function renderProjects(container, _m, params, { setTitle }) {
   search.addEventListener('input', debounce(() => { q = search.value.trim(); load().catch(fail); }, 250));
   drawSeg();
   mount(container, h('div', { class: 'page-pad' },
-    h('div', { class: 'page-head' }, h('div', { style: { flex: 1 } }, h('div', { class: 'small muted' }, h('a', { href: '#/inputs' }, 'Inputs'), ' › Projects'), h('h1', null, 'Projects'),
-      h('div', { class: 'sub' }, 'Customer orders and developments, with their parts and inputs.')),
+    h('div', { class: 'page-head' }, h('div', { style: { flex: 1 } }, h('div', { class: 'small muted' }, h('a', { href: '#/inputs' }, 'Inputs'), ' › Projects'), h('h1', null, 'Projects')),
     can('engineer') ? h('div', { class: 'row wrap' }, h('button', { class: 'btn', onclick: salesOrderDialog }, 'From a sales order'),
-      h('button', { class: 'btn primary', onclick: () => projectDialog(null, p => { location.hash = `#/project/${p.id}`; }) }, icon('plus', 16), 'New project')) : disabledBtn('New project', 'plus', 'Creating projects needs the engineer role.')),
+      h('button', { class: 'btn primary', onclick: () => import('./project_tracker.js').then(m => m.openProjectConfigDialog(null, p => { location.hash = `#/project/${p.id}`; })) }, icon('plus', 16), 'New project')) : disabledBtn('New project', 'plus', 'Creating projects needs the engineer role.')),
     h('div', { class: 'row wrap', style: { marginBottom: '12px' } }, search, seg), list));
   await load();
 }

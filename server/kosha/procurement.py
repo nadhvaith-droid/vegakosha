@@ -39,6 +39,11 @@ def clean_procurement_fields(body: dict[str, Any]) -> dict[str, Any]:
         if v not in ORDER_STATUSES:
             raise bad(f"order_status must be one of: {', '.join(ORDER_STATUSES)}")
         out["order_status"] = v
+    if "hardware_status" in body:
+        v = str(body.get("hardware_status") or "unset").strip().lower()
+        if v not in boms.HARDWARE_STATUSES:
+            raise bad(f"hardware_status must be one of: {', '.join(boms.HARDWARE_STATUSES)}")
+        out["hardware_status"] = v
     for txt, maxl in (
         ("vendor_name", 120),
         ("vendor_sku", 120),

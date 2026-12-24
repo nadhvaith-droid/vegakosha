@@ -33,8 +33,7 @@ export async function renderRequests(container, _m, params, { setTitle }) {
   const draw = async () => {
     const r = await get(`/api/change-requests${filter ? `?state=${filter}` : ''}`);
     mount(container, h('div', { class: 'page-pad' },
-      h('div', { class: 'page-head' }, h('div', { style: { flex: 1 } }, h('h1', null, 'Change requests'),
-        h('div', { class: 'sub' }, 'Anyone can ask for a change. An engineer takes the request into a change order; an approver can decline it with a reason.')),
+      h('div', { class: 'page-head' }, h('div', { style: { flex: 1 } }, h('h1', null, 'Change requests')),
       h('a', { class: 'btn', href: '#/changes' }, icon('change', 16), 'Change orders'),
       h('button', { class: 'btn primary', onclick: () => raiseRequestDialog(null) }, icon('plus', 16), 'Raise change request')),
       h('div', { class: 'seg', style: { marginBottom: '12px' } }, [['open', 'Open'], ['accepted', 'In a change order'], ['declined', 'Declined'], ['withdrawn', 'Withdrawn'], ['', 'All']]

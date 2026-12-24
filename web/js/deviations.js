@@ -2,9 +2,11 @@
 // Deviations: temporary, approved departures from the released design ("42CrMo4 instead of C45 for batch 12").
 // The register (with Excel export), the deviation page, the banners on item, file, BOM and change pages, and the
 // Home panel. mountRecordPanels() adds the deviation banner and the discussion panel to a record page.
-import { S, h, mount, icon, api, get, post, upload, toast, fail, dialog, confirmDlg, stateChip, userChip, lifecyclePipe, ago, fmtDate, fmtSize, can, debounce, typeChip } from './core.js';
+import { S, h, mount, icon, api, get, post, upload, toast, fail, dialog, confirmDlg, stateChip, userChip, lifecyclePipe, ago, fmtDate, fmtSize, can, debounce, typeChip, makeSplitter } from './core.js';
 import { discussionPanel, activeUsers } from './discussions.js';
 import { mountGrid, isoDate } from './grid.js';
+import { preflightDialog, showReceipt } from './preflight.js';
+import { formalSheet, auditCell, fmtIsoDateTime } from './sheet.js';
 
 const changed = () => window.dispatchEvent(new Event('kosha:changed'));
 export const DEV_LABEL = { draft: 'Draft', submitted: 'Waiting for approval', approved: 'Approved, starts later', rejected: 'Rejected',
@@ -194,7 +196,9 @@ export async function renderDeviations(container, _m, params, { setTitle }) {
   const seg = h('div', { class: 'md-tabs', role: 'group', 'aria-label': 'Status' });
   const masterHost = h('div', { class: 'md-master' });
   const detail = h('aside', { class: 'md-detail', hidden: true, 'aria-label': 'Deviation inspector' });
-  const body = h('div', { class: 'md-body' }, masterHost, detail);
+  const body = h('div', { class: 'md-body' });
+  const sep = makeSplitter({ key: 'dev-detail', cssVar: '--md-detail-w', container: body, defaultPx: 540, min: 380, max: 820, invert: true });
+  body.append(masterHost, sep, detail);
 
   const closeDetail = () => {
     selectedId = null;
@@ -234,35 +238,69 @@ export async function renderDeviations(container, _m, params, { setTitle }) {
           : d.state === 'closed'
             ? 'Closed. Standard released design applies.'
             : 'Draft. Submit for approval when ready.';
-      mount(detail,
-        h('div', { class: 'md-detail-h' },
-          h('span', { class: 'id-stamp' }, d.number),
-          devChip(d.state),
-          h('span', { class: 'spacer' }),
-          h('a', { class: 'btn sm', href: `#/deviation/${dv.id}` }, icon('external', 13), 'Full screen'),
+      const quickApprove = () => preflightDialog({
+        title: `Approve ${d.number}`,
+        tier: 'medium',
+        confirmLabel: 'Approve Deviation',
+        checkboxLabel: 'I verify the temporary departure scope, limits, and safety impact',
+        rationaleLabel: 'Approval decision note',
+        consequences: [
+          `Authorizes temporary departure: "${d.departure || d.title}"`,
+          d.scope ? `Limits: ${d.scope}` : 'Applies within specified batch/date bounds',
+          'Decision is permanently recorded in the Audit Chain',
+        ],
+        onConfirm: async ({ rationale }) => {
+          const res = await api('POST', `/api/deviations/${dv.id}/decide`, { decision: 'approved', comment: rationale });
+          showReceipt(`Approved ${d.number}`, res?.audit_receipt);
+          changed();
+          await load();
+          openDetail(dv);
+        },
+      });
+      const affectedTable = (d.affected || []).length
+        ? h('table', { class: 'tbl' },
+          h('thead', null, h('tr', null, ['PN / File', 'Rev', 'Description'].map(t => h('th', null, t)))),
+          h('tbody', null, d.affected.map(a => h('tr', null,
+            h('td', { class: 'mono small' }, h('a', { href: a.document_id ? `#/doc/${a.document_id}` : `#/item/${a.item_id}` }, a.part_number || a.filename || `#${a.item_id || a.document_id}`)),
+            h('td', { class: 'mono small' }, a.revision || ''),
+            h('td', { class: 'small muted' }, a.description || '')))))
+        : h('div', { class: 'small muted', style: { padding: '8px 12px' } }, 'None linked.');
+      const approvalsTable = (d.approvers || []).length
+        ? h('table', { class: 'tbl' },
+          h('thead', null, h('tr', null, ['#', 'Approver', 'Decision', 'When'].map(t => h('th', null, t)))),
+          h('tbody', null, d.approvers.map((a, idx) => h('tr', null,
+            h('td', { class: 'mono small' }, String(idx + 1)),
+            h('td', null, userChip(a.name)),
+            h('td', null, stateChip(a.decision, a.decision)),
+            h('td', { class: 'mono small muted nowrap' }, fmtIsoDateTime(a.decided_at))))))
+        : h('div', { class: 'small muted', style: { padding: '8px 12px' } }, 'No approvers assigned.');
+      mount(detail, formalSheet({
+        typeTag: 'DEVIATION',
+        idText: d.number,
+        title: d.title,
+        stateEl: devChip(d.state),
+        stepperEl: lifecyclePipe([['draft', 'Draft'], ['submitted', 'In Review'], ['active', 'Active'], ['closed', 'Closed']], pipeState, nextHint),
+        headerActions: h('div', { class: 'row', style: { gap: '4px' } },
+          h('a', { class: 'btn sm', href: `#/deviation/${dv.id}` }, icon('external', 13), 'Full'),
           h('button', { class: 'btn ghost icon', 'aria-label': 'Close inspector', onclick: closeDetail }, icon('x', 15))),
-        h('div', { class: 'md-detail-b' },
-          lifecyclePipe([['draft', 'Draft'], ['submitted', 'In Review'], ['active', 'Active'], ['closed', 'Closed']], pipeState, nextHint),
-          h('div', null,
-            h('h2', { style: { marginBottom: '4px' } }, d.title),
-            d.departure ? h('p', { class: 'small', style: { margin: '0 0 4px' } }, d.departure) : null,
-            d.reason ? h('p', { class: 'small muted', style: { margin: 0 } }, d.reason) : null),
-          canDecide ? h('div', { class: 'row', style: { gap: '6px' } },
-            h('button', { class: 'btn primary sm', onclick: () => quickDecide('approved') }, icon('check', 14), 'Approve'),
-            h('a', { class: 'btn sm danger', href: `#/deviation/${dv.id}` }, icon('x', 14), 'Reject with comment')) : null,
-          h('dl', { class: 'props' }, [
-            ['Batch / Serials', d.serials || 'None'],
-            ['Quantity limit', d.qty_limit !== null ? `${qty(d.qty_used)} / ${qty(d.qty_limit)}` : 'No limit'],
-            ['Valid window', `${d.valid_from ? isoDate(d.valid_from) : 'Immediate'} to ${d.valid_until ? isoDate(d.valid_until) : 'No end date'}`],
-            ['Requested by', userChip(d.requested_by_name)],
-          ].flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)])),
-          h('div', null,
-            h('h3', { style: { marginBottom: '6px' } }, `Affected (${(d.affected || []).length})`),
-            (d.affected || []).length ? h('div', { style: { border: '1px solid var(--line)' } },
-              d.affected.map(a => h('a', { class: 'wb-row', href: a.document_id ? `#/doc/${a.document_id}` : `#/item/${a.item_id}` },
-                h('span', { class: 'pn' }, a.part_number || a.filename || `#${a.item_id || a.document_id}`),
-                h('span', { class: 'fn muted' }, a.description || ''))))
-              : h('div', { class: 'small muted' }, 'None linked.'))));
+        compact: true,
+        accountability: [
+          { label: 'Requested By', value: d.requested_by_name, asUser: true },
+          { label: 'Timestamp', value: h('span', { class: 'mono' }, fmtIsoDateTime(d.created_at)) },
+          { label: 'Batch / Qty Limit', value: d.serials || (d.qty_limit !== null ? `${qty(d.qty_used)} / ${qty(d.qty_limit)}` : 'No limit') },
+          { label: 'Audit Record', value: auditCell(d.audit_receipt) },
+        ],
+        rationale: h('div', { class: 'col', style: { gap: '6px' } },
+          d.departure ? h('div', null, h('strong', { class: 'small' }, 'Departure: '), h('span', { class: 'pre' }, d.departure)) : null,
+          d.reason ? h('div', null, h('strong', { class: 'small' }, 'Reason: '), h('span', { class: 'pre' }, d.reason)) : null),
+        affected: affectedTable,
+        approvals: approvalsTable,
+        footerEl: h('div', { class: 'row', style: { gap: '6px', width: '100%' } },
+          canDecide ? h('button', { class: 'btn primary sm', onclick: quickApprove }, icon('check', 13), 'Approve') : null,
+          canDecide ? h('a', { class: 'btn sm danger', href: `#/deviation/${dv.id}` }, icon('x', 13), 'Reject') : null,
+          h('span', { class: 'spacer' }),
+          h('a', { class: 'btn sm ghost', href: `#/deviation/${dv.id}` }, 'Open full sheet')),
+      }));
     } catch (e) { fail(e); }
   };
 
@@ -301,13 +339,13 @@ export async function renderDeviations(container, _m, params, { setTitle }) {
     emptyText: 'No deviations match these filters.',
     getRowId: p => String(p.data.id),
     columnDefs: [
-      { headerName: 'Number', field: 'number', width: 126, minWidth: 118, cellClass: 'ag-cell-mono' },
-      { headerName: 'Title', field: 'title', flex: 1.5, minWidth: 180, cellClass: 'ag-cell-primary' },
-      { headerName: 'Affects', field: 'affected_text', flex: 1, minWidth: 150, cellClass: 'ag-cell-sec', valueFormatter: p => p.value || '' },
-      { headerName: 'Limits', field: 'scope', flex: 1, minWidth: 220, cellClass: 'ag-cell-sec', valueFormatter: p => p.value || '' },
-      { headerName: 'Requested by', field: 'requested_by_name', width: 155, minWidth: 135, cellRenderer: p => userChip(p.value) },
-      { headerName: 'Raised', field: 'created_at', width: 118, minWidth: 115, cellClass: 'ag-cell-sec', valueFormatter: p => isoDate(p.value) },
-      { headerName: 'Status', field: 'state', width: 170, minWidth: 156, cellRenderer: p => devChip(p.value) },
+      { headerName: 'Number', field: 'number', width: 120, minWidth: 112, cellClass: 'ag-cell-mono' },
+      { headerName: 'Title', field: 'title', flex: 1.4, minWidth: 160, cellClass: 'ag-cell-primary' },
+      { headerName: 'Affects', field: 'affected_text', flex: 1, minWidth: 140, cellClass: 'ag-cell-sec', valueFormatter: p => p.value || '' },
+      { headerName: 'Limits', field: 'scope', flex: 1, minWidth: 180, cellClass: 'ag-cell-sec', valueFormatter: p => p.value || '' },
+      { headerName: 'Requested by', field: 'requested_by_name', width: 140, minWidth: 125, cellRenderer: p => userChip(p.value) },
+      { headerName: 'Raised', field: 'created_at', width: 112, minWidth: 105, cellClass: 'ag-cell-sec', valueFormatter: p => isoDate(p.value) },
+      { headerName: 'Status', field: 'state', width: 158, minWidth: 142, cellRenderer: p => devChip(p.value) },
     ],
     onRowClicked: ev => { if (ev.data) openDetail(ev.data); },
     onRowDoubleClicked: ev => { if (ev.data) location.hash = `#/deviation/${ev.data.id}`; },
@@ -338,13 +376,33 @@ export async function renderDeviation(container, [id], _p, { setTitle }) {
   };
 
   const decideDlg = decision => {
-    const cm = h('textarea', { class: 'input', id: 'dv-dc', placeholder: decision === 'rejected' ? 'What needs to change? (required)' : 'Optional comment' });
-    dialog({ title: decision === 'approved' ? `Approve ${d.number}` : `Reject ${d.number}`, body: [
-      decision === 'approved' ? h('p', { style: { margin: 0 } }, `Allow this departure: "${d.departure || d.title}"${d.scope ? ` (${d.scope})` : ''}?`) : null,
-      h('div', { class: 'field' }, h('label', { for: 'dv-dc' }, 'Comment'), cm)],
-    actions: [{ label: 'Cancel' }, { label: decision === 'approved' ? 'Approve' : 'Reject', primary: decision === 'approved', danger: decision === 'rejected', onClick: async () => {
-      if (decision === 'rejected' && !cm.value.trim()) { toast('Say why you reject it, so the requester knows what to change.', 'err'); return false; }
-      return (await send('POST', '/decide', { decision, comment: cm.value }, r => (decision === 'rejected' ? 'Rejected' : r.state === 'active' ? `Approved: ${r.number} is active now` : r.state === 'approved' ? `Approved: starts ${day(r.valid_from)}` : 'Approved; waiting for the other approvers'))) !== null;
+    if (decision === 'approved') {
+      preflightDialog({
+        title: `Approve ${d.number}`,
+        tier: 'medium',
+        confirmLabel: 'Approve Deviation',
+        checkboxLabel: 'I verify the temporary departure scope, batch limits, and risk',
+        rationaleLabel: 'Approval decision note',
+        consequences: [
+          `Allows temporary departure: "${d.departure || d.title}"`,
+          d.scope ? `Limits: ${d.scope}` : 'Bounded by valid date window',
+          'Decision is permanently recorded in the Audit Chain',
+        ],
+        onConfirm: async ({ rationale }) => {
+          const r = await send('POST', '/decide', { decision: 'approved', comment: rationale });
+          if (r) showReceipt(`Approved ${d.number}`, r.audit_receipt);
+          return Boolean(r);
+        },
+      });
+      return;
+    }
+    const cm = h('textarea', { class: 'input', id: 'dv-dc', placeholder: 'What needs to change? (required)' });
+    dialog({ title: `Reject ${d.number}`, body: h('div', { class: 'field' }, h('label', { for: 'dv-dc' }, 'Comment'), cm),
+    actions: [{ label: 'Cancel' }, { label: 'Reject', danger: true, onClick: async () => {
+      if (!cm.value.trim()) { toast('Say why you reject it, so the requester knows what to change.', 'err'); return false; }
+      const r = await send('POST', '/decide', { decision: 'rejected', comment: cm.value });
+      if (r) showReceipt(`Rejected ${d.number}`, r.audit_receipt);
+      return Boolean(r);
     } }] });
   };
   const usageDlg = () => {
@@ -423,7 +481,7 @@ export async function renderDeviation(container, [id], _p, { setTitle }) {
     steps.forEach(([, l], i) => {
       if (i) stepper.appendChild(h('span', { class: 'line' }));
       const cls = st === 'closed' || i < idx ? 'done' : i === idx ? 'cur' : '';
-      stepper.appendChild(h('span', { class: `s ${cls}` }, h('span', { class: 'dot' }, cls === 'done' ? '✓' : i + 1), l));
+      stepper.appendChild(h('span', { class: `s ${cls}` }, h('span', { class: 'dot' }, cls === 'done' ? icon('check', 10) : i + 1), l));
     });
     const guide = {
       draft: d.readiness.length ? `Before submitting: ${d.readiness.join('; ')}.` : 'Ready. Submit it for approval; the approvers below are told.',

@@ -19,7 +19,7 @@ function stepper(state) {
   steps.forEach(([k, label], i) => {
     if (i) out.appendChild(h('span', { class: 'line' }));
     const cls = i < idx || (state === 'released' && i === idx) || state === 'obsolete' || state === 'spares_only' ? 'done' : i === idx ? 'cur' : '';
-    out.appendChild(h('span', { class: `s ${cls}` }, h('span', { class: 'dot' }, cls === 'done' ? '✓' : i + 1), label));
+    out.appendChild(h('span', { class: `s ${cls}` }, h('span', { class: 'dot' }, cls === 'done' ? icon('check', 10) : i + 1), label));
   });
   if (state === 'obsolete' || state === 'spares_only') { out.appendChild(h('span', { class: 'line' })); out.appendChild(h('span', { class: 's cur' }, h('span', { class: 'dot' }, '4'), state === 'obsolete' ? 'Obsolete' : 'Spares only')); }
   return out;

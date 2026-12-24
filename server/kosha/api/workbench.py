@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from .. import access, approval, db, lifecycle, pins, workbench
+from .. import access, approval, db, lifecycle, pins, projects, workbench
 from ..web import ROLE_LEVEL, Req, api
 from .core import DOC_SELECT, _with_preview
 
@@ -121,12 +121,38 @@ def student_dashboard(req: Req):
         (uid, uid),
     )
 
+    recent_raw = db.rows(
+        DOC_SELECT + "WHERE d.deleted = 0" + sc.documents() + " ORDER BY d.updated_at DESC LIMIT 6"
+    )
+    recent_docs = _with_preview(recent_raw, names)[:4]
+
+    my_deliverables = db.rows(
+        "SELECT d.id, d.project_id, d.title, d.subsystem_name, d.due_date, d.status, p.code AS project_code "
+        "FROM project_deliverables d JOIN projects p ON p.id = d.project_id "
+        "WHERE d.assignee_id = ? AND d.status != 'done' AND COALESCE(p.deleted, 0) = 0 "
+        "ORDER BY COALESCE(d.due_date, '9999-12-31'), d.id LIMIT 15",
+        (uid,),
+    )
+
+    from .. import practice
+    checked_out_any = bool(mine_rows) or bool(db.scalar("SELECT 1 FROM audit WHERE user_id = ? AND action = 'checkout' LIMIT 1", (uid,)))
+    checked_in_any = bool(db.scalar("SELECT 1 FROM audit WHERE user_id = ? AND action = 'checkin' LIMIT 1", (uid,)))
+    pinned_any = bool(db.scalar("SELECT 1 FROM review_pins WHERE author_id = ? LIMIT 1", (uid,)))
     return {
         "checked_out_by_me": checked_out,
         "pending_my_review": {"changes": approvals, "documents": pending_docs},
         "assigned_pins": assigned_pins,
+        "my_deliverables": my_deliverables,
+        "recent_docs": recent_docs,
         "recent_releases": recent_releases,
         "my_subsystems": my_subsystems,
+        "active_projects": projects.active_projects_summary(),
+        "mission": {
+            "checked_out_any": checked_out_any,
+            "checked_in_any": checked_in_any,
+            "pinned_any": pinned_any,
+            "training_folder_id": practice.folder_id(),
+        },
         "counts": {
             "documents": db.scalar("SELECT COUNT(*) FROM documents WHERE deleted = 0"),
             "released": db.scalar("SELECT COUNT(*) FROM documents WHERE deleted = 0 AND state = 'released'"),

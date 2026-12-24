@@ -694,9 +694,23 @@ def set_state(user: dict, doc_id: int, to: str, comment: str = "", co_id: int | 
         publish.enqueue_for_transition(user, doc_or_404(doc_id), to)
     if released_doc and released_doc["item_id"]:
         from .addins import registry
-        registry.emit("revision.released", {"document_id": doc_id, "item_id": released_doc["item_id"],
-                                            "filename": released_doc["filename"], "revision": released_doc["revision"],
-                                            "part_number": released_doc.get("part_number"), "user_id": user["id"]})
+        it = db.one("SELECT item_uuid, make_or_buy, make_buy FROM items WHERE id = ?", (released_doc["item_id"],)) or {}
+        hw = db.scalar(
+            "SELECT hardware_status FROM bom_lines WHERE child_item_id = ? AND hardware_status != 'unset' "
+            "ORDER BY id DESC LIMIT 1",
+            (released_doc["item_id"],),
+        ) or "unset"
+        registry.emit("revision.released", {
+            "document_id": doc_id,
+            "item_id": released_doc["item_id"],
+            "item_uuid": it.get("item_uuid") or "",
+            "filename": released_doc["filename"],
+            "revision": released_doc["revision"],
+            "part_number": released_doc.get("part_number"),
+            "make_or_buy": it.get("make_or_buy") or it.get("make_buy") or "",
+            "hardware_status": hw,
+            "user_id": user["id"],
+        })
     if released_doc:
         from . import outputs
         outputs.on_release(doc_id, user)      # stamped PDF and release sheet; never undoes the release
@@ -922,6 +936,20 @@ def doc_summary(d: dict, users: dict | None = None) -> dict:
         "created_by_name": users.get(d["created_by"]) if d.get("created_by") else None,
         "type_label": cadproc.CAD_LABEL.get(d["ext"], d["ext"].upper() + " file" if d["ext"] else "File"),
     }
+    try:
+        ref_rows = db.rows(
+            "SELECT DISTINCT d2.filename FROM file_references fr "
+            "JOIN versions v1 ON (v1.id = fr.parent_file_version_id OR v1.id = fr.child_file_version_id) "
+            "JOIN versions v2 ON v2.id = CASE WHEN fr.parent_file_version_id = v1.id THEN fr.child_file_version_id ELSE fr.parent_file_version_id END "
+            "JOIN documents d2 ON d2.id = v2.document_id "
+            "WHERE v1.document_id = ? AND d2.deleted = 0 AND d2.id != ? LIMIT 12",
+            (d["id"], d["id"]),
+        )
+        ref_names = [r["filename"] for r in ref_rows]
+    except Exception:
+        ref_names = []
+    out["ref_count"] = len(ref_names)
+    out["ref_preview"] = ref_names[:4]
     return out
 
 

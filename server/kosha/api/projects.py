@@ -48,6 +48,50 @@ def get_team_health(req: Req):
     return projects.team_health()
 
 
+@api("GET", "/api/projects/presets")
+def get_project_presets(req: Req):
+    return {"presets": projects.STARTER_PRESETS, "categories": list(projects.CATEGORIES)}
+
+
+@api("GET", "/api/projects/{id:int}/overview")
+def get_project_overview(req: Req):
+    return projects.project_overview(req.int_param("id"))
+
+
+@api("GET", "/api/projects/{id:int}/stages")
+def list_project_stages(req: Req):
+    return {"stages": projects.list_stages(req.int_param("id"))}
+
+
+@api("PUT", "/api/projects/{id:int}/stages", role="engineer")
+def replace_project_stages(req: Req):
+    data = _body(req)
+    return {"stages": projects.replace_stages(req.user, req.int_param("id"), data.get("stages") or [])}
+
+
+@api("PATCH", "/api/projects/{id:int}/stages/{sid:int}", role="engineer")
+def patch_project_stage(req: Req):
+    return {"stage": projects.update_stage(req.user, req.int_param("id"), req.int_param("sid"), _body(req))}
+
+
+@api("POST", "/api/projects/{id:int}/stages/{sid:int}/checklist/{cid}/toggle", role="approver")
+def toggle_checklist_item(req: Req):
+    cid = req.request.path_params["cid"]
+    return {"stage": projects.toggle_stage_check(req.user, req.int_param("id"), req.int_param("sid"), cid)}
+
+
+@api("POST", "/api/projects/{id:int}/stages/{sid:int}/advance", role="approver")
+def advance_project_stage(req: Req):
+    data = _body(req)
+    return projects.advance_stage(
+        req.user,
+        req.int_param("id"),
+        req.int_param("sid"),
+        rationale=data.get("rationale") or "",
+        override_open_checks=bool(data.get("override_open_checks")),
+    )
+
+
 @api("POST", "/api/projects", role="engineer")
 def create_project(req: Req):
     return {"project": _out(req.user, projects.create(req.user, _body(req)))}
@@ -79,6 +123,32 @@ def update_project(req: Req):
 @api("GET", "/api/projects/{id:int}/closeout")
 def get_closeout(req: Req):
     return projects.closeout_checklist(req.int_param("id"))
+
+
+@api("GET", "/api/projects/{id:int}/delete-check", role="engineer")
+def project_delete_check(req: Req):
+    return projects.delete_check(req.user, req.int_param("id"))
+
+
+@api("DELETE", "/api/projects/{id:int}", role="engineer")
+def remove_project(req: Req):
+    data = _body(req)
+    return projects.delete_project(req.user, req.int_param("id"),
+                                   reason=data.get("reason") or "",
+                                   confirm_code=data.get("confirm_code") or "")
+
+
+@api("POST", "/api/projects/{id:int}/scrap", role="engineer")
+def scrap_project(req: Req):
+    data = _body(req)
+    return projects.delete_project(req.user, req.int_param("id"),
+                                   reason=data.get("reason") or "",
+                                   confirm_code=data.get("confirm_code") or "")
+
+
+@api("POST", "/api/recycle-bin/projects/{id:int}/restore", role="engineer")
+def restore_deleted_project(req: Req):
+    return {"project": projects.restore_project(req.user, req.int_param("id"))}
 
 
 @api("POST", "/api/projects/{id:int}/archive-export", role="engineer")

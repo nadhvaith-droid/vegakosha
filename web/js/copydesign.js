@@ -55,7 +55,7 @@ export async function copyDesignDialog(root) {
   const steps = ['Where and how', 'Review', 'Copy', 'Result'];
   const stepper = n => h('div', { class: 'stepper', 'aria-label': `Step ${n + 1} of 4` }, steps.flatMap((s, i) => [
     i ? h('span', { class: 'line' }) : null,
-    h('span', { class: `s ${i < n ? 'done' : i === n ? 'cur' : ''}` }, h('span', { class: 'dot' }, i < n ? '✓' : i + 1), s)]));
+    h('span', { class: `s ${i < n ? 'done' : i === n ? 'cur' : ''}` }, h('span', { class: 'dot' }, i < n ? icon('check', 10) : i + 1), s)]));
   const button = (label, primary, run, why) => {
     const b = h('button', { class: `btn ${primary ? 'primary' : ''}`, disabled: !!why, title: why || '' }, label);
     b.addEventListener('click', run);
@@ -70,14 +70,14 @@ export async function copyDesignDialog(root) {
     const folderSel = h('select', { class: 'input', id: 'cd-folder' }, folders.map(f => h('option', { value: f.id, selected: f.id === opts.folder_id }, f.label)));
     folderSel.addEventListener('change', () => { opts.folder_id = Number(folderSel.value); });
     const cb = (k, label) => { const c = h('input', { type: 'checkbox', checked: opts[k] }); c.addEventListener('change', () => { opts[k] = c.checked; }); return h('label', { class: 'check' }, c, label); };
-    const prefix = inp('cd-prefix', 'prefix', { placeholder: 'e.g. MX-200-', class: 'input mono', autocomplete: 'off' });
+    const prefix = inp('cd-prefix', 'prefix', { placeholder: 'e.g. PN-200-', class: 'input mono', autocomplete: 'off' });
     const next = button('Next: review the parts', true, () => stepReview(true));
     const check = () => { const why = !opts.prefix.trim() ? 'Type the prefix for the new part numbers first.' : !opts.folder_id ? 'Choose the target folder first.' : ''; next.disabled = !!why; next.title = why; };
     mount(body, stepper(0),
       h('p', { class: 'muted', style: { margin: 0 } }, 'VEGAKosha copies the parts you choose under new part numbers, with their files and BOMs, in one step. Nothing changes on the original design.'),
       h('div', { class: 'form-grid' },
-        field('Copy into folder', folderSel), field('New folder inside it (optional)', inp('cd-newfolder', 'new_folder', { placeholder: 'e.g. MX-VA-1500 Vertical Agitator' })),
-        field('New part numbers start with', prefix, 'Running numbers follow the prefix, e.g. MX-200-001, MX-200-002 …'),
+        field('Copy into folder', folderSel), field('New folder inside it (optional)', inp('cd-newfolder', 'new_folder', { placeholder: 'e.g. REV-B Assembly Variant' })),
+        field('New part numbers start with', prefix, 'Running numbers follow the prefix, e.g. PN-200-001, PN-200-002 ...'),
         field('Digits in the running number', inp('cd-width', 'width', { type: 'number', min: 1, max: 8 }))),
       h('div', { class: 'form-grid' },
         field('Description: add in front', inp('cd-dp', 'desc_prefix', { placeholder: 'optional' })), field('Description: add at the end', inp('cd-ds', 'desc_suffix', { placeholder: 'optional, e.g.  VA-1500' })),

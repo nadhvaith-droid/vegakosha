@@ -3,6 +3,19 @@
 
 const HTTP_BASE = 'http://127.0.0.1:47321';
 const WS_URL = 'ws://127.0.0.1:47321/workspace/events';
+const BRIDGE_FLAG = 'kosha.desktop_bridge';
+
+export function shouldProbeDesktopBridge() {
+  if (typeof window !== 'undefined' && window.chrome?.webview) return true;
+  try { return localStorage.getItem(BRIDGE_FLAG) === '1'; } catch (e) { return false; }
+}
+
+function setBridgeFlag(on) {
+  try {
+    if (on) localStorage.setItem(BRIDGE_FLAG, '1');
+    else localStorage.removeItem(BRIDGE_FLAG);
+  } catch (e) { /* ignore */ }
+}
 
 const state = {
   connected: false,
@@ -31,9 +44,11 @@ async function fetchStatus() {
     state.connected = !!data.connected;
     state.workspaceRoot = data.workspace_root || 'C:\\Kosha';
     state.files = Array.isArray(data.files) ? data.files : [];
+    setBridgeFlag(true);
     emit();
     return true;
   } catch (e) {
+    setBridgeFlag(false);
     if (state.connected) {
       state.connected = false;
       state.files = [];
@@ -81,16 +96,14 @@ function connectWs() {
   } catch (e) { /* ignore */ }
 }
 
-export function startBridge() {
-  if (state.started) return;
+export function startBridge(force = false) {
+  if (!force && !shouldProbeDesktopBridge()) return;
+  if (state.started && !force) return;
   state.started = true;
   fetchStatus().then(ok => {
     if (ok) connectWs();
     else {
-      state.retryTimer = setTimeout(() => {
-        state.started = false;
-        startBridge();
-      }, 15000);
+      state.started = false;
     }
   });
 }
@@ -196,7 +209,7 @@ export async function syncSandboxToDisk(manifest, token) {
 }
 
 export async function syncAuthToDesktop(username, token) {
-  if (!token) return false;
+  if (!token || !shouldProbeDesktopBridge()) return false;
   try {
     const res = await fetch(`${HTTP_BASE}/auth/sync`, {
       method: 'POST',
@@ -208,6 +221,7 @@ export async function syncAuthToDesktop(username, token) {
         token,
       }),
     });
+    if (res.ok) setBridgeFlag(true);
     return res.ok;
   } catch (e) {
     return false;
@@ -215,16 +229,19 @@ export async function syncAuthToDesktop(username, token) {
 }
 
 export async function fetchDesktopAuth() {
+  if (!shouldProbeDesktopBridge()) return null;
   try {
     const res = await fetch(`${HTTP_BASE}/auth/session`, { mode: 'cors' });
     if (!res.ok) return null;
     const data = await res.json();
+    setBridgeFlag(true);
     if (!data.signed_in || !data.token) return null;
     const srv = (data.server_url || '').replace(/\/+$/, '').toLowerCase();
     const cur = window.location.origin.replace(/\/+$/, '').toLowerCase();
     if (srv && srv !== cur) return null;
     return data;
   } catch (e) {
+    setBridgeFlag(false);
     return null;
   }
 }

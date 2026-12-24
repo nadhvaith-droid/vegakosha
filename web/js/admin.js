@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Administration (users, rules, audit) and global search results.
-import { S, h, mount, icon, get, post, put, patch, toast, fail, dialog, fmtDate, ago, tabs, stateChip, typeChip, userChip, thumb, can, upload, newPassword, confirmDlg } from './core.js';
+import { S, h, mount, icon, get, post, put, patch, toast, fail, dialog, fmtDate, ago, tabs, stateChip, typeChip, userChip, thumb, can, upload, newPassword, confirmDlg, contextMenu } from './core.js';
 import { addinsTab } from './addins.js';
 import { backupsTab, securityTab } from './admin_ops.js';
 import { packsTab } from './packs.js';
@@ -11,20 +11,69 @@ import { aiAdminTab, askLink } from './ai.js';
 import { accessTab, reviewTab, userAccessDialog, accessChips, loadAccessMeta } from './access.js';
 import { mountGrid, isoDate } from './grid.js';
 
+const ADMIN_GROUPS = [
+  ['TEAM & ACCESS', [
+    ['users', 'Users & Invites', 'users'],
+    ['access', 'Roles & Access', 'shieldLock'],
+    ['security', 'Sign-in & Sessions', 'checkout'],
+  ]],
+  ['ENGINEERING', [
+    ['rules', 'Numbering & Subsystems', 'list'],
+    ['datacards', 'Data Cards', 'file'],
+    ['packs', 'Standard Packs', 'grid'],
+    ['features', 'Feature Toggles', 'settings'],
+  ]],
+  ['GOVERNANCE & AUTOMATION', [
+    ['approvals', 'Approval Routes', 'review'],
+    ['hygiene', 'Vault Hygiene', 'check'],
+    ['cad', 'CAD Publish', 'cube'],
+    ['notify', 'Notifications', 'bell'],
+    ['webhooks', 'Webhooks', 'link'],
+    ['ai', 'AI Assistant', 'sparkle'],
+  ]],
+  ['SYSTEM', [
+    ['backups', 'Backups & Storage', 'download'],
+    ['addins', 'Add-ins', 'external'],
+    ['audit', 'Audit Log', 'clock'],
+  ]],
+];
+
+const APPROVER_GROUPS = [
+  ['GOVERNANCE', [
+    ['review', 'Access Review', 'shieldLock'],
+    ['hygiene', 'Vault Hygiene', 'check'],
+  ]],
+  ['SYSTEM', [
+    ['audit', 'Audit Log', 'clock'],
+  ]],
+];
+
 export async function renderAdmin(container, _m, params, { setTitle }) {
   setTitle('Administration');
   let tab = params.tab || (S.user.role === 'admin' ? 'users' : 'audit');
   const cleanups = [];
   const draw = async () => {
     while (cleanups.length) { try { cleanups.pop()(); } catch (e) { /* ignore */ } }
-    const items = S.user.role === 'admin'
-      ? [['users', 'Users'], ['access', 'Access'], ['features', 'Features'], ['rules', 'Numbering & revisions'], ['hygiene', 'Vault Hygiene'], ['datacards', 'Data Cards'], ['approvals', 'Approval routes'], ['cad', 'CAD conversion'], ['addins', 'Add-ins'], ['webhooks', 'Webhooks'], ['security', 'Sign-in & sessions'], ['backups', 'Backups'], ['packs', 'Packs'], ['notify', 'Notifications'], ['ai', 'AI assistant'], ['audit', 'Audit log']]
-      : [['review', 'Access review'], ['hygiene', 'Vault Hygiene'], ['audit', 'Audit log']];
-    const body = h('div', { class: `admin-body ${tab === 'audit' ? 'flush' : ''}` });
-    mount(container, h('div', { class: 'admin-shell' },
-      h('div', { class: 'admin-head' },
-        tabs(items, tab, k => { tab = k; draw(); })),
-      body));
+    const groups = S.user.role === 'admin' ? ADMIN_GROUPS : APPROVER_GROUPS;
+    const allItems = groups.flatMap(([, list]) => list);
+    const activeItem = allItems.find(([k]) => k === tab) || allItems[0];
+    tab = activeItem[0];
+    const isFlush = tab === 'audit';
+    const nav = h('aside', { class: 'admin-nav', 'aria-label': 'Administration categories' },
+      groups.map(([gLabel, list]) => h('div', { class: 'admin-nav-group' },
+        h('div', { class: 'admin-nav-h' }, gLabel),
+        list.map(([k, label, ic]) => h('button', {
+          type: 'button',
+          class: `admin-nav-btn ${tab === k ? 'active' : ''}`,
+          'aria-current': tab === k ? 'page' : null,
+          onclick: () => { tab = k; draw(); },
+        }, icon(ic, 15), h('span', null, label))))));
+    const head = h('div', { class: 'admin-content-head' },
+      icon(activeItem[2], 16),
+      h('h2', null, activeItem[1]));
+    const body = h('div', { class: `admin-body ${isFlush ? 'flush' : ''}` });
+    const content = h('section', { class: 'admin-content' }, head, body);
+    mount(container, h('div', { class: 'admin-shell' }, nav, content));
     if (tab === 'users') await users(body, draw);
     if (tab === 'access') await accessTab(body);
     if (tab === 'features') await featuresTab(body);
@@ -77,25 +126,41 @@ async function users(body, draw) {
     return s;
   };
   mount(body,
-    h('div', { class: 'row', style: { marginBottom: '12px' } }, h('div', { class: 'muted small', style: { flex: 1 } },
-      mainRoles.map(x => `${x.name}: ${x.help}`).join(' '), ' Extra roles, vendor accounts, view-only access and end dates are under Access on each row.'),
-    h('button', { class: 'btn primary', onclick: () => addUser(draw) }, icon('plus', 16), 'Add user')),
-    h('div', { class: 'row wrap', style: { marginBottom: '12px' } }, h('label', { for: 'st-theme', style: { fontWeight: 600 } }, 'Theme for everyone who has not chosen one'), themeSel,
-      h('span', { class: 'muted small' }, 'Each person can choose their own theme in the menu behind their initials.')),
-    h('div', { class: 'row wrap', style: { marginBottom: '12px' } }, h('label', { for: 'st-locale', style: { fontWeight: 600 } }, 'Dates, numbers and money as in'), localeSel,
-      h('span', { class: 'muted small' }, 'India writes 10-Oct-2026, 24-hour time in IST and ₹1,25,000. Each person chooses the language of the words on screen.')),
+    h('div', { class: 'row wrap', style: { marginBottom: '12px', gap: '12px' } },
+      h('label', { class: 'row', style: { gap: '6px' } }, h('span', { class: 'small', style: { fontWeight: 600 } }, 'Default theme'), themeSel),
+      h('label', { class: 'row', style: { gap: '6px' } }, h('span', { class: 'small', style: { fontWeight: 600 } }, 'Locale'), localeSel),
+      h('span', { class: 'spacer' }),
+      h('button', { class: 'btn primary sm', onclick: () => addUser(draw) }, icon('plus', 14), 'Add user')),
     h('table', { class: 'tbl' }, h('thead', null, h('tr', null, ['Name', 'User name', 'Role', 'Access', 'Theme', 'Status', ''].map(t => h('th', null, t)))),
-      h('tbody', null, r.users.map(u => h('tr', null, h('td', null, u.full_name), h('td', { class: 'mono' }, u.username), h('td', null, roleSel(u)), h('td', null, h('div', { class: 'row', style: { flexWrap: 'wrap', gap: '4px' } }, accessChips(u))),
-        h('td', { class: u.ui_theme ? '' : 'muted' }, u.ui_theme ? themeLabel(u.ui_theme) : 'Installation default'),
-        h('td', null, h('span', { class: `chip ${u.active ? 'st-released' : 'st-obsolete'}` }, u.active ? 'Active' : 'Disabled')),
-        h('td', { class: 'nowrap' }, h('div', { class: 'row' },
-          h('button', { class: 'btn sm', title: 'Extra roles, vendor projects, view only and end date', onclick: () => userAccessDialog(u, draw).catch(fail) }, 'Access'),
-          u.kind === 'service' ? h('button', { class: 'btn sm', title: 'Keys with which programs use this service account', onclick: () => import('./programs.js').then(m => m.apiKeysDialog(u)).catch(fail) }, 'API keys') : null,
-          h('button', { class: `btn sm ${u.downloads_paused_at ? 'danger' : ''}`, title: u.downloads_paused_at ? 'Downloads paused by the bulk-download alarm' : 'Two-step sign-in, paused downloads, personal data', onclick: () => import('./twostep.js').then(m => m.userSecurityDialog(u, draw)).catch(fail) }, u.downloads_paused_at ? 'Security (paused)' : 'Security'),
-          h('button', { class: 'btn sm', onclick: () => resetPw(u) }, 'Reset password'),
-          h('button', { class: 'btn sm', title: 'End all sessions of this user, in browsers and CAD add-ins. They can sign in again at once.', onclick: () => signOutEverywhere(u) }, 'Sign out everywhere'),
-          h('button', { class: 'btn sm', title: 'Link this user to an account in an OAuth2 / OpenID Connect provider', onclick: () => userDirectoryDialog(u) }, 'Directory'),
-          u.id !== S.user.id ? h('button', { class: 'btn sm', onclick: async () => { try { await patch(`/api/users/${u.id}`, { active: !u.active }); draw(); } catch (e) { fail(e); } } }, u.active ? 'Disable' : 'Enable') : null)))))));
+      h('tbody', null, r.users.map(u => {
+        const moreBtn = h('button', {
+          class: 'btn sm',
+          type: 'button',
+          title: `More actions for ${u.full_name}`,
+          onclick: e => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const items = [
+              ...(u.kind === 'service' ? [{ label: 'API keys', icon: 'link', run: () => import('./programs.js').then(m => m.apiKeysDialog(u)).catch(fail) }] : []),
+              { label: u.downloads_paused_at ? 'Security (downloads paused)' : 'Security', icon: 'shieldLock', run: () => import('./twostep.js').then(m => m.userSecurityDialog(u, draw)).catch(fail) },
+              { label: 'Reset password', icon: 'checkout', run: () => resetPw(u) },
+              { label: 'Sign out everywhere', icon: 'logout', run: () => signOutEverywhere(u) },
+              { label: 'Directory link', icon: 'users', run: () => userDirectoryDialog(u) },
+              ...(u.id !== S.user.id ? ['-', { label: u.active ? 'Disable account' : 'Enable account', icon: u.active ? 'warn' : 'check', run: async () => { try { await patch(`/api/users/${u.id}`, { active: !u.active }); draw(); } catch (err) { fail(err); } } }] : []),
+            ];
+            contextMenu(rect.right - 200, rect.bottom + 4, items);
+          },
+        }, '⋯ Actions');
+        return h('tr', null,
+          h('td', null, u.full_name),
+          h('td', { class: 'mono' }, u.username),
+          h('td', null, roleSel(u)),
+          h('td', null, h('div', { class: 'row', style: { flexWrap: 'wrap', gap: '4px' } }, accessChips(u))),
+          h('td', { class: u.ui_theme ? '' : 'muted small' }, u.ui_theme ? themeLabel(u.ui_theme) : 'Default'),
+          h('td', null, h('span', { class: `chip ${u.active ? 'st-released' : 'st-obsolete'}` }, u.active ? 'Active' : 'Disabled')),
+          h('td', { class: 'nowrap' }, h('div', { class: 'row', style: { gap: '4px', justifyContent: 'flex-end' } },
+            h('button', { class: 'btn sm', title: 'Extra roles, vendor projects, view only and end date', onclick: () => userAccessDialog(u, draw).catch(fail) }, 'Access'),
+            moreBtn)));
+      }))));
 }
 
 function addUser(draw) {
@@ -157,7 +222,7 @@ async function rules(body) {
   const fourEyes = h('input', { class: 'input mono', id: 'st-4eyes', value: (s.four_eyes_categories || []).join(', '), placeholder: 'Every category' });
   const selfOk = h('input', { type: 'checkbox', checked: !!s.allow_self_approval_with_reason });
   const obsEco = h('input', { type: 'checkbox', checked: !!s.obsolete_needs_change_order });
-  const sample = h('input', { class: 'input', id: 'st-sample', value: 'MX-100-020 Main Shaft.SLDPRT' });
+  const sample = h('input', { class: 'input', id: 'st-sample', value: 'PN-100-020 Main Bracket.SLDPRT' });
   const out = h('div', { class: 'small' });
   const test = () => {
     try {
@@ -202,7 +267,7 @@ async function rules(body) {
           const sIn = h('input', { class: 'input mono', value: sub.default_series || '100', style: { width: '80px' } });
           const nIn = h('input', { class: 'input', value: (sub.nouns || []).join(', '), placeholder: 'Upright, Bellcrank, Bracket' });
           return h('tr', null,
-            h('td', null, h('b', null, sub.subsystem_name)),
+            h('td', null, h('b', null, sub.project_folder ? `${sub.project_folder} / ${sub.subsystem_name}` : sub.subsystem_name)),
             h('td', null, pIn),
             h('td', null, sIn),
             h('td', null, nIn),
@@ -236,14 +301,48 @@ async function hygieneTab(body) {
     mount(body, h('div', { class: 'col', style: { gap: '12px' } },
       h('div', { class: 'row wrap', style: { gap: '8px' } },
         h('div', null,
-          h('h2', { style: { margin: 0 } }, 'Vault Hygiene (Librarian Advisor)'),
-          h('div', { class: 'small muted' }, 'Read-only deterministic rules. Nothing is renamed or moved until approved.')),
+          h('h3', { style: { margin: 0 } }, 'Librarian Proposals')),
         h('span', { class: 'spacer' }),
         h('select', {
           class: 'input',
           style: { width: 'auto' },
           onchange: e => { statusFilter = e.target.value; load(); },
         }, ['pending', 'applied', 'dismissed', 'all'].map(st => h('option', { value: st, selected: statusFilter === st }, st[0].toUpperCase() + st.slice(1)))),
+        h('button', {
+          class: 'btn sm',
+          onclick: async () => {
+            try {
+              const flds = (await get('/api/folders')).folders || [];
+              const sel = h('select', { class: 'input' },
+                flds.filter(f => f.parent_id !== null).map(f => h('option', { value: String(f.id) }, f.name)));
+              const out = h('div', { class: 'col', style: { gap: '6px', marginTop: '8px' } });
+              const run = async () => {
+                if (!sel.value) return;
+                const r = await get(`/api/files/root-assemblies?folder_id=${encodeURIComponent(sel.value)}`);
+                const cands = r.candidates || [];
+                mount(out, cands.length ? h('table', { class: 'tbl' },
+                  h('thead', null, h('tr', null, ['Assembly', 'Children', 'Descendants', 'Parents', 'Role'].map(x => h('th', null, x)))),
+                  h('tbody', null, cands.map(c => h('tr', null,
+                    h('td', null, h('a', { href: `#/doc/${c.document_id}` }, c.filename)),
+                    h('td', { class: 'num mono' }, c.direct_children),
+                    h('td', { class: 'num mono' }, c.total_descendants),
+                    h('td', { class: 'num mono' }, c.parent_count),
+                    h('td', null, h('span', { class: `chip st-${c.is_root ? 'released' : 'in_work'}` }, c.is_root ? 'Root candidate' : 'Sub-assembly'))))))
+                  : h('div', { class: 'small muted' }, 'No .sldasm, .kicad_pro, or .kicad_pcb files found in this folder.'));
+              };
+              dialog({
+                title: 'Candidate Master Assembly Finder',
+                wide: true,
+                body: h('div', { class: 'col', style: { gap: '8px' } },
+                  h('p', { class: 'small muted', style: { margin: 0 } }, 'Ranks assemblies with zero parents and the most referenced descendants inside a triage folder.'),
+                  h('div', { class: 'row', style: { gap: '8px' } }, sel, h('button', { class: 'btn sm primary', type: 'button', onclick: run }, 'Find')),
+                  out),
+                actions: [{ label: 'Close' }],
+              });
+              if (sel.value) run();
+            } catch (e) { fail(e); }
+          },
+        }, icon('bom', 14), 'Find Root Assemblies'),
         h('button', {
           class: 'btn primary sm',
           onclick: async () => {
@@ -329,6 +428,12 @@ const AUDIT_LABELS = {
   publish_succeeded: 'Published fabrication packet',
   publish_queued: 'Queued publish job',
   publish_failed: 'Publish job failed',
+  oem_add: 'Added OEM cross-reference',
+  bom_edit: 'Edited BOM',
+  deliverable_update: 'Updated deliverable',
+  deliverable_create: 'Created deliverable',
+  test_campaign_create: 'Logged test campaign',
+  test_campaign_update: 'Updated test campaign',
   state_prototyping: 'Changed state to Prototyping',
   state_in_work: 'Changed state to In work',
   state_in_review: 'Submitted for review',
@@ -457,7 +562,7 @@ async function audit(body) {
         minWidth: 220,
         cellRenderer: p => (p.data ? resolveEntityEl(p.data) : ''),
       },
-      { headerName: 'Details', field: 'details', flex: 1, minWidth: 180, cellClass: 'ag-cell-sec' },
+      { headerName: 'Details', field: 'details', flex: 1, minWidth: 180, cellClass: 'ag-cell-sec', valueFormatter: p => String(p.value || '').replace(/\u2014/g, '|') },
     ],
   });
   filterInp.addEventListener('input', () => grid.setQuickFilter(filterInp.value.trim()));

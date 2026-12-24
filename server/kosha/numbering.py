@@ -549,11 +549,10 @@ class SequenceScheme:
 
 BUILTIN_SCHEMES = [
     {"id": "prefix", "label": "Next number in a series",
-     "hint": "Type the start of the number, for example MX-100- gives MX-100-001, MX-100-002 ... "
-             "The same series the CAD add-ins use.",
+     "hint": "Type the start of the number, for example PRP-100- gives PRP-100-001, PRP-100-002 (or AVN-200-).",
      "pattern": "{prefix}{seq:3}",
      "fields": {"prefix": {"type": "text", "label": "Series (prefix)", "pattern": r"^[A-Z0-9][A-Z0-9\-_/]{0,20}$",
-                           "hint": "letters, digits and dashes, for example MX-100-"}}},
+                           "hint": "letters, digits and dashes, for example PRP-100- or AVN-200-"}}},
     {"id": "category", "label": "Category number",
      "hint": "A running number per category, for example SHF-001234 for a shaft. The number says what the part is, "
              "never where it is used.",
@@ -1241,6 +1240,32 @@ def save_subsystem_config(folder_id: int, prefix: str, default_series: str = "10
         )
         db.audit(user_id, "subsystem_numbering_save", "folder", sub["id"], f"{sub['name']}: {pfx}-{ser}")
     return resolve_subsystem_config(sub["id"])
+
+
+def ensure_subsystem_prefix(folder_id: int, name: str = "", user_id: int | None = None) -> dict:
+    """Auto-suggest and persist a unique 3–4 letter prefix for a custom subsystem folder if not yet configured."""
+    fid = int(folder_id)
+    existing = db.one("SELECT * FROM subsystem_numbering WHERE folder_id = ?", (fid,))
+    if existing:
+        return resolve_subsystem_config(fid)
+    folder = db.one("SELECT id, name FROM folders WHERE id = ?", (fid,))
+    label = (name or (folder["name"] if folder else "") or "GEN").strip()
+    alnum = re.sub(r"[^A-Za-z0-9]", "", label).upper() or "GEN"
+    used = {r["prefix"].upper() for r in db.rows("SELECT prefix FROM subsystem_numbering") if r.get("prefix")}
+
+    candidates: list[str] = []
+    if len(alnum) >= 3:
+        candidates.append(alnum[:3])
+    if len(alnum) >= 4:
+        candidates.append(alnum[:4])
+    if len(alnum) < 3:
+        candidates.append(alnum)
+    base3 = (alnum[:3] or "GEN")
+    for n in range(2, 100):
+        candidates.append(f"{base3}{n}")
+
+    chosen = next((c for c in candidates if c not in used), base3)
+    return save_subsystem_config(fid, chosen, default_series="100", user_id=user_id)
 
 
 def _item_brief(it: dict | None) -> dict | None:

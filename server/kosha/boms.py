@@ -15,8 +15,18 @@ BUY_HINT = re.compile(r"\b(BOLT|NUT|WASHER|SCREW|BEARING|SEAL|GASKET|O-RING|ORIN
                       r"CIRCLIP|KEY|PIN|SPRING|VALVE|SENSOR|GREASE|PAINT)\b", re.I)
 
 
+HARDWARE_STATUSES = ("unset", "on_hand", "missing_unaccounted", "remake_needed", "to_order")
+
+
+def _clean_hw_status(value) -> str:
+    s = str(value or "unset").strip().lower()
+    if s not in HARDWARE_STATUSES:
+        raise bad(f"hardware_status must be one of: {', '.join(HARDWARE_STATUSES)}.")
+    return s
+
+
 def bom_or_404(bom_id: int) -> dict:
-    b = db.one("SELECT b.*, i.part_number, i.description, i.revision AS item_revision, i.state AS item_state, "
+    b = db.one("SELECT b.*, i.item_uuid, i.part_number, i.description, i.revision AS item_revision, i.state AS item_state, "
                "i.item_type FROM boms b JOIN items i ON i.id = b.item_id WHERE b.id = ?", (bom_id,))
     if not b:
         raise not_found("BOM not found")
@@ -36,7 +46,7 @@ def lines(bom_id: int) -> list[dict]:
     return db.rows(
         "SELECT bl.id, bl.line_no, bl.qty, bl.uom, bl.find_number, bl.note, bl.child_item_id AS item_id, "
         "bl.refdes, bl.footprint, bl.value, bl.mpn, bl.manufacturer, bl.dnp, bl.configuration_name, "
-        "CASE WHEN bl.make_or_buy != '' THEN bl.make_or_buy ELSE i.make_or_buy END AS make_or_buy, "
+        "CASE WHEN bl.make_or_buy != '' THEN bl.make_or_buy WHEN i.make_or_buy != '' THEN i.make_or_buy ELSE i.make_buy END AS make_or_buy, "
         "CASE WHEN bl.vendor_name != '' THEN bl.vendor_name ELSE i.vendor_name END AS vendor_name, "
         "CASE WHEN bl.vendor_sku != '' THEN bl.vendor_sku ELSE i.vendor_sku END AS vendor_sku, "
         "CASE WHEN bl.product_url != '' THEN bl.product_url ELSE i.product_url END AS product_url, "
@@ -46,7 +56,8 @@ def lines(bom_id: int) -> list[dict]:
         "bl.qty_ordered, bl.qty_received, "
         "CASE WHEN bl.order_status != 'Not Ordered' THEN bl.order_status ELSE i.order_status END AS order_status, "
         "CASE WHEN bl.subsystem_budget_code != '' THEN bl.subsystem_budget_code ELSE i.subsystem_budget_code END AS subsystem_budget_code, "
-        "i.part_number, i.description, i.material, i.make_buy, i.uom AS item_uom, i.revision, i.state, "
+        "COALESCE(bl.hardware_status, 'unset') AS hardware_status, "
+        "i.item_uuid, i.part_number, i.description, i.material, i.make_buy, i.uom AS item_uom, i.revision, i.state, "
         "i.item_type, i.standard_item_id, i.weight_kg, "
         "i.mpn AS item_mpn, i.manufacturer AS item_manufacturer, i.footprint AS item_footprint "
         "FROM bom_lines bl JOIN items i ON i.id = bl.child_item_id WHERE bl.bom_id = ? ORDER BY bl.line_no",
@@ -196,6 +207,7 @@ def set_lines(user_id: int, bom_id: int, new_lines: list[dict], source: str | No
                 "qty_received": float(ln.get("qty_received") or 0),
                 "order_status": str(ln.get("order_status") or "Not Ordered"),
                 "subsystem_budget_code": str(ln.get("subsystem_budget_code") or ""),
+                "hardware_status": _clean_hw_status(ln.get("hardware_status")),
             })
             children.append(item_id)
         # a customer's part locked against reuse does not slip into someone else's machine (nothing is saved)

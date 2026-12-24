@@ -436,3 +436,33 @@ def audit(user_id: int | None, action: str, entity: str, entity_id: int | None, 
             "entity": entity, "entity_id": entity_id, "details": details,
             "prev_hash": prev, "hash": audit_hash(prev, at, user_id, action, entity, entity_id, details),
         })
+
+
+def latest_audit(entity: str, entity_id: int, actions: tuple[str, ...] | None = None) -> dict | None:
+    """Return the most recent audit chain receipt for an entity (optionally filtered by action)."""
+    if actions:
+        ph = ",".join("?" for _ in actions)
+        r = one(
+            f"SELECT id, at, user_id, action, hash FROM audit "
+            f"WHERE entity = ? AND entity_id = ? AND action IN ({ph}) ORDER BY id DESC LIMIT 1",
+            (entity, int(entity_id), *actions),
+        )
+    else:
+        r = None
+    if not r:
+        r = one(
+            "SELECT id, at, user_id, action, hash FROM audit "
+            "WHERE entity = ? AND entity_id = ? ORDER BY id DESC LIMIT 1",
+            (entity, int(entity_id)),
+        )
+    if not r:
+        return None
+    hval = r.get("hash") or ""
+    return {
+        "id": r["id"],
+        "at": r["at"],
+        "user_id": r["user_id"],
+        "action": r["action"],
+        "hash": hval,
+        "short_hash": hval[:8],
+    }

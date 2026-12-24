@@ -123,6 +123,12 @@ namespace Kosha.Desktop.Core.Tests
             Assert.That(reconciler.IsInSyncScope("Common-Library/Fasteners/M6.sldprt"), Is.True);
             Assert.That(reconciler.IsInSyncScope("Projects/PRJ-02/Propulsion/Nozzle.sldprt"), Is.False);
             Assert.That(reconciler.IsInSyncScope("Projects/PRJ-01/Airframe/Tube.sldprt"), Is.False);
+
+            // Cross-project reference closure writes referenced child ReadOnly at canonical path without widening scope
+            var refPath = reconciler.ApplyReferenceClosureFile(99, "Projects/PRJ-A/PayloadBay/Envelope.sldprt", Encoding.UTF8.GetBytes("REF"), 1);
+            Assert.That(File.Exists(refPath), Is.True);
+            Assert.That((File.GetAttributes(refPath) & FileAttributes.ReadOnly) != 0, Is.True);
+            Assert.That(reconciler.IsInSyncScope("Projects/PRJ-A/PayloadBay/UnrelatedPart.sldprt"), Is.False);
         }
 
         [Test]

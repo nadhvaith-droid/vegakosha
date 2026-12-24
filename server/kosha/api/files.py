@@ -86,6 +86,14 @@ def create_folder(req: Req):
     fid = db.insert("folders", row)
     db.audit(req.uid, "folder_create", "folder", fid, name)
     rel_path = _rel_folder_path(fid)
+    # Auto-register a unique 3-4 letter prefix for custom subsystems created under /Projects/<ProjectCode>/
+    parts = [p for p in rel_path.split("/") if p]
+    if len(parts) == 3 and parts[0].lower() == "projects":
+        from .. import numbering
+        try:
+            numbering.ensure_subsystem_prefix(fid, name, req.uid)
+        except Exception:
+            pass
     registry.emit("folder.created", {"folder_id": fid, "parent_id": row["parent_id"], "name": name, "path": rel_path, "user_id": req.uid})
     return {"folder": db.one("SELECT * FROM folders WHERE id = ?", (fid,))}
 
@@ -372,6 +380,7 @@ def _document_detail(d: dict, req: Req) -> dict:
         "local_cache": lifecycle.local_cache_for(req.uid, d, machine),
         "pcb_sync": references.pcb_sync_status(d),
         "data_card": datacards.get_for_document(d),
+        "audit_receipt": db.latest_audit("document", did, ("release", "state_change", "obsolete")),
     })
     return out
 
@@ -497,7 +506,7 @@ def undo(req: Req):
         "document_id": d["id"], "folder_id": d["folder_id"], "filename": d["filename"],
         "path": _rel_doc_path(d["folder_id"], d["filename"]), "user_id": req.uid,
     })
-    return lifecycle.doc_summary(d, lifecycle.user_names())
+    return {**lifecycle.doc_summary(d, lifecycle.user_names()), "audit_receipt": db.latest_audit("document", d["id"])}
 
 
 @api("POST", "/api/documents/{id:int}/state", role="engineer")
@@ -508,7 +517,7 @@ def state(req: Req):
                             part_number=req.b("part_number") or "",
                             description=req.b("description") if req.b("description") is not None else None,
                             material=req.b("material") or "")
-    return lifecycle.doc_summary(d, lifecycle.user_names())
+    return {**lifecycle.doc_summary(d, lifecycle.user_names()), "audit_receipt": db.latest_audit("document", d["id"])}
 
 
 @api("POST", "/api/documents/{id:int}/revise", role="engineer")
@@ -957,15 +966,154 @@ def push_order(req: Req):
     ordered = sorted(files, key=lambda f: (_tier(f.get("filename") or f.get("name") or ""), (f.get("filename") or f.get("name") or "").lower()))
     local_names = {(f.get("filename") or f.get("name") or "").lower() for f in files}
     warnings = []
+    referenced_server_files = []
+    seen_server_ids: set[int] = set()
     for f in ordered:
         fname = f.get("filename") or f.get("name") or ""
         for ref in (f.get("local_refs") or f.get("references") or []):
             rname = str(ref).strip()
             if rname and rname.lower() not in local_names:
-                exists = db.one("SELECT id FROM documents WHERE LOWER(filename) = ? AND deleted = 0", (rname.lower(),))
+                exists = db.one(
+                    "SELECT id, folder_id, filename, latest_version, revision FROM documents WHERE LOWER(filename) = ? AND deleted = 0",
+                    (rname.lower(),),
+                )
                 if not exists:
                     warnings.append(f"{fname} references un-uploaded local child '{rname}'. Upload '{rname}' too so references stay valid.")
-    return {"ordered": ordered, "warnings": warnings}
+                elif exists["id"] not in seen_server_ids:
+                    seen_server_ids.add(exists["id"])
+                    frel = _rel_folder_path(exists["folder_id"])
+                    referenced_server_files.append({
+                        "document_id": exists["id"],
+                        "filename": exists["filename"],
+                        "relative_path": f"{frel}/{exists['filename']}".lstrip("/"),
+                        "version": exists["latest_version"],
+                        "revision": exists["revision"],
+                        "read_only": True,
+                    })
+    return {"ordered": ordered, "warnings": warnings, "referenced_server_files": referenced_server_files}
+
+
+@api("GET", "/api/workspace/manifest")
+def workspace_manifest(req: Req):
+    """Scoped workspace manifest with transitive cross-project file_references closure.
+    Referenced children from other projects or /Common-Library are included as ReadOnly at their canonical path."""
+    sc = access.scope()
+    primary_folder_ids: set[int] = set()
+
+    fid_q = req.q("folder_id")
+    pid_q = req.q("project_id")
+    if fid_q and str(fid_q).isdigit():
+        primary_folder_ids.add(int(fid_q))
+    elif pid_q and str(pid_q).isdigit():
+        p = db.one("SELECT folder_id, subsystems_json FROM projects WHERE id = ? AND COALESCE(deleted, 0) = 0", (int(pid_q),))
+        if p:
+            if p.get("folder_id"):
+                primary_folder_ids.add(int(p["folder_id"]))
+            import json as _json
+            for sub in (_json.loads(p.get("subsystems_json") or "[]") if p.get("subsystems_json") else []):
+                if sub.get("folder_id"):
+                    primary_folder_ids.add(int(sub["folder_id"]))
+    else:
+        for r in db.rows(
+            "SELECT sm.folder_id FROM subsystem_members sm "
+            "LEFT JOIN projects p ON p.id = sm.project_id "
+            "WHERE sm.user_id = ? AND (sm.project_id IS NULL OR (p.status = 'open' AND COALESCE(p.deleted, 0) = 0))",
+            (req.uid,),
+        ):
+            primary_folder_ids.add(int(r["folder_id"]))
+        common = db.one("SELECT id FROM folders WHERE LOWER(name) = 'common-library' ORDER BY id LIMIT 1")
+        if common:
+            primary_folder_ids.add(int(common["id"]))
+
+    # Expand primary folders to subtrees
+    all_primary_folders: set[int] = set()
+    queue = list(primary_folder_ids)
+    while queue:
+        cur_f = queue.pop(0)
+        if cur_f in all_primary_folders:
+            continue
+        all_primary_folders.add(cur_f)
+        for ch in db.rows("SELECT id FROM folders WHERE parent_id = ?", (cur_f,)):
+            queue.append(int(ch["id"]))
+
+    files_by_id: dict[int, dict] = {}
+    folder_path_cache: dict[int, str] = {}
+
+    def _entry(d: dict, scope_role: str) -> dict:
+        fid = int(d["folder_id"])
+        if fid not in folder_path_cache:
+            folder_path_cache[fid] = _rel_folder_path(fid)
+        frel = folder_path_cache[fid]
+        ro = True if scope_role == "reference_closure" else (d.get("checked_out_by") != req.uid)
+        return {
+            "document_id": d["id"],
+            "file_uuid": d.get("file_uuid") or "",
+            "filename": d["filename"],
+            "relative_path": f"{frel}/{d['filename']}".lstrip("/"),
+            "folder_id": fid,
+            "folder_rel": frel,
+            "version": d["latest_version"],
+            "revision": d["revision"],
+            "state": d["state"],
+            "blob_sha": d.get("blob_sha") or "",
+            "size": d.get("size") or 0,
+            "scope_role": scope_role,
+            "read_only": ro,
+            "download_url": f"/api/documents/{d['id']}/file?version={d['latest_version']}",
+        }
+
+    if all_primary_folders:
+        ph = ",".join("?" * len(all_primary_folders))
+        for d in db.rows(
+            f"SELECT d.*, v.blob_sha, v.size FROM documents d "
+            f"JOIN versions v ON v.document_id = d.id AND v.version = d.latest_version "
+            f"WHERE d.folder_id IN ({ph}) AND d.deleted = 0" + sc.documents(),
+            tuple(all_primary_folders),
+        ):
+            files_by_id[int(d["id"])] = _entry(d, "primary")
+
+    # Transitive closure across versioned file_references (cross-project / Common-Library children)
+    frontier = list(files_by_id.keys())
+    visited_refs: set[int] = set(frontier)
+    closure_count = 0
+    while frontier:
+        cur_doc_id = frontier.pop(0)
+        children = db.rows(
+            "SELECT d.*, cv.blob_sha, cv.size, cv.version AS ref_version "
+            "FROM versions pv "
+            "JOIN file_references fr ON fr.parent_file_version_id = pv.id "
+            "JOIN versions cv ON cv.id = fr.child_file_version_id "
+            "JOIN documents d ON d.id = cv.document_id "
+            "WHERE pv.document_id = ? AND d.deleted = 0",
+            (cur_doc_id,),
+        )
+        for child in children:
+            cid = int(child["id"])
+            if cid not in visited_refs:
+                visited_refs.add(cid)
+                entry = _entry(child, "reference_closure")
+                if child.get("ref_version"):
+                    entry["version"] = child["ref_version"]
+                    entry["download_url"] = f"/api/documents/{cid}/file?version={child['ref_version']}"
+                files_by_id[cid] = entry
+                closure_count += 1
+                frontier.append(cid)
+
+    return {
+        "files": list(files_by_id.values()),
+        "primary_count": len(files_by_id) - closure_count,
+        "reference_closure_count": closure_count,
+    }
+
+
+@api("GET", "/api/files/root-assemblies")
+def root_assemblies(req: Req):
+    """Rank candidate master assemblies (.sldasm / .kicad_pro / .kicad_pcb) inside a triage folder."""
+    from .. import librarian
+    fid_raw = req.q("folder_id")
+    if not fid_raw or not str(fid_raw).isdigit():
+        raise bad("folder_id is required.")
+    return {"folder_id": int(fid_raw), "candidates": librarian.find_root_assemblies(int(fid_raw))}
 
 
 def _resolve_folder_by_path(folder_path: str) -> dict | None:

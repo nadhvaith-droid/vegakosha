@@ -36,8 +36,7 @@ export async function renderShares(container, _m, _p, { setTitle }) {
   const draw = async () => {
     const r = await get('/api/shares');
     mount(container, h('div', { class: 'page-pad' },
-      h('div', { class: 'page-head' }, h('div', { style: { flex: 1 } }, h('h1', null, 'Share links'),
-        h('div', { class: 'sub' }, 'Released files shared with people outside the company. Make a link from a released file\'s page. Admins see every link.'))),
+      h('div', { class: 'page-head' }, h('div', { style: { flex: 1 } }, h('h1', null, 'Share links'))),
       h('div', { class: 'panel', style: { overflow: 'auto' } }, h('table', { class: 'tbl' },
         h('thead', null, h('tr', null, ['For', 'Files', 'Made', 'Ends', 'Opened', 'Downloads', 'State', ''].map(t => h('th', null, t)))),
         h('tbody', null, r.shares.length ? r.shares.map(s => {

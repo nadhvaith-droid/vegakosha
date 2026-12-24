@@ -2,7 +2,7 @@
 import { S, h, mount, icon, logo, api, get, post, toast, fail, initials, logout, contextMenu, closeMenu, store, can } from './core.js';
 import { renderHome } from './home.js?v=20261206l';
 import { renderExplorer } from './explorer.js?v=20261221a';
-import { startBridge, syncAuthToDesktop, fetchDesktopAuth } from './bridge.js?v=20261206k';
+import { startBridge, syncAuthToDesktop, fetchDesktopAuth, shouldProbeDesktopBridge } from './bridge.js?v=20261224b';
 import { closeViewer } from './viewer.js';
 import { renderDoc, renderItem } from './docpage.js';
 import { renderBoms, renderBom } from './bom.js?v=20261206h';
@@ -16,8 +16,9 @@ import { renderAdmin, renderSearch } from './admin.js?v=20261221a';
 import { renderLibrary } from './library.js?v=20261206h';
 import { renderDeviations, renderDeviation } from './deviations.js?v=20261206h';
 import { notificationBell } from './notifications.js?v=20261206h';
-import { renderInputs, renderInput, renderProjects, renderProject } from './inputs.js?v=20261206h';
-import { applyTheme, currentTheme, themeDialog, themeLabel } from './theme.js?v=20261206h';
+import { renderInputs, renderInput, renderProjects } from './inputs.js?v=20261206h';
+import { renderProjectTracker } from './project_tracker.js';
+import { applyTheme, currentTheme, isDarkTheme, themeDialog, themeLabel } from './theme.js?v=20261206h';
 import { providerChoices, finishSso, ssoErrorText, renderInvitePage } from './signin.js';
 import { renderAsk, askEntry } from './ai.js';
 import { loadWorkbench, openPalette, pinStrip, recordRecent, setScreens } from './workbench.js';
@@ -67,8 +68,8 @@ const ROUTES = [
   [/^#\/search$/, 'search', () => renderSearch],
   [/^#\/inputs$/, 'inputs', () => renderInputs],
   [/^#\/input\/(\d+)$/, 'inputs', () => renderInput],
-  [/^#\/projects$/, 'inputs', () => renderProjects],
-  [/^#\/project\/(\d+)$/, 'inputs', () => renderProject],
+  [/^#\/projects$/, 'home', () => renderProjects],
+  [/^#\/project\/(\d+)$/, 'home', () => renderProjectTracker],
   [/^#\/ask$/, 'search', () => renderAsk],
   [/^#\/shop$/, 'search', () => renderShop],
 ];
@@ -118,24 +119,28 @@ function buildShell() {
     onclick: openPalette,
   }, 'Ctrl K');
 
-  const themeOrder = ['light', 'dark', 'system'];
+  const syncThemeBtn = (theme = currentTheme()) => {
+    const dark = isDarkTheme(theme);
+    themeBtn.setAttribute('aria-label', dark ? 'Switch to Drafting Light' : 'Switch to Drafting Graphite');
+    themeBtn.title = dark ? 'Switch to Drafting Light' : 'Switch to Drafting Graphite';
+    themeBtn.innerHTML = '';
+    themeBtn.appendChild(icon(dark ? 'sun' : 'moon', 16));
+  };
   const themeBtn = h('button', {
     class: 'btn ghost icon',
     type: 'button',
     id: 'theme-toggle',
-    'aria-label': 'Switch theme (Light / Dark / System)',
-    title: `Theme: ${themeLabel(currentTheme())} (click to cycle)`,
     onclick: async () => {
-      const cur = currentTheme();
-      const next = themeOrder[(themeOrder.indexOf(cur) + 1) % themeOrder.length];
-      applyTheme(next);
-      themeBtn.title = `Theme: ${themeLabel(next)} (click to cycle)`;
+      const next = isDarkTheme(currentTheme()) ? 'light' : 'dark';
+      applyTheme(next, true);
+      syncThemeBtn(next);
       if (S.user) {
         S.user.ui_theme = next;
         try { await post('/api/auth/theme', { theme: next }); } catch (e) { /* keep local */ }
       }
     },
-  }, icon('theme', 16));
+  });
+  syncThemeBtn(currentTheme());
 
   const avatar = h('button', { class: 'avatar', 'aria-label': 'Account menu', title: S.user.full_name }, initials(S.user.full_name));
   avatar.addEventListener('click', () => {
@@ -299,7 +304,7 @@ function renderLogin(message = '') {
   const user = h('input', { class: 'input', id: 'u', autocomplete: 'username', required: true });
   const pw = h('input', { class: 'input', id: 'p', type: 'password', autocomplete: 'current-password', required: true });
   const shown = message || (sessionStorage.getItem('kosha.expired') ? 'Your session ended. Please sign in again.' : '');
-  const err = h('div', { class: 'banner err', role: 'alert', hidden: !shown }, icon('warn'), h('span', null, shown));
+  const err = h('div', { class: 'banner err', role: 'alert', hidden: !shown }, shown ? icon('warn') : null, shown ? h('span', null, shown) : null);
   sessionStorage.removeItem('kosha.expired');
   const btn = h('button', { class: 'btn primary login-submit', type: 'submit' }, 'Sign in');
   const subtitle = h('p', { class: 'muted login-subtitle' }, 'Use the account your VEGAKosha administrator gave you.');
@@ -422,7 +427,7 @@ async function route() {
     } catch (e) {
       if (tokenUsed) {
         rejectedDesktopTokens.add(tokenUsed);
-        if (tokenUsed === lastDesktopToken) {
+        if (tokenUsed === lastDesktopToken && shouldProbeDesktopBridge()) {
           fetch('http://127.0.0.1:47321/auth/signout', { method: 'POST', mode: 'cors', keepalive: true }).catch(() => {});
         }
       }

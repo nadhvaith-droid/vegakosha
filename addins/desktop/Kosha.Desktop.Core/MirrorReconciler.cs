@@ -132,6 +132,15 @@ namespace Kosha.Desktop.Core
             return full;
         }
 
+        /// <summary>
+        /// Sync a cross-project or /Common-Library referenced child file strictly ReadOnly at its canonical
+        /// C:\Kosha\... path even if outside AllowedSyncPrefixes, so CAD assemblies open with intact references.
+        /// </summary>
+        public string ApplyReferenceClosureFile(int documentId, string relativePath, byte[] bytes, int version)
+        {
+            return ApplyFileSynced(documentId, relativePath, bytes, version, checkedOutByMe: false);
+        }
+
         public void ApplyLockChanged(string relativePath, bool checkedOutByMe)
         {
             var full = ResolveLocalPath(relativePath);

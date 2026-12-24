@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Engineering change orders.
-import { S, h, mount, clear, icon, get, post, patch, del, toast, fail, dialog, confirmDlg, stateChip, fileNameEl, revStamp, userChip, lifecyclePipe, ago, fmtDate, can, debounce, typeChip } from './core.js';
+import { S, h, mount, clear, icon, get, post, patch, del, toast, fail, dialog, confirmDlg, stateChip, fileNameEl, revStamp, userChip, lifecyclePipe, ago, fmtDate, can, debounce, typeChip, makeSplitter } from './core.js';
 import { mountRecordPanels } from './deviations.js';
 import { favButton } from './workbench.js';
 import { mountGrid, isoDate } from './grid.js';
+import { preflightDialog, showReceipt } from './preflight.js';
+import { formalSheet, auditCell, fmtIsoDateTime } from './sheet.js';
 
 const changed = () => window.dispatchEvent(new Event('kosha:changed'));
 const canApprove = u => ['approver', 'admin'].includes(u.role);
@@ -22,7 +24,9 @@ export async function renderChanges(container, _m, params, { setTitle }) {
   const q = h('input', { class: 'input', type: 'search', placeholder: 'Filter by ECO number or title...', 'aria-label': 'Filter change orders', style: { width: '220px', height: '28px', minHeight: '28px' } });
   const masterHost = h('div', { class: 'md-master' });
   const detail = h('aside', { class: 'md-detail', hidden: true, 'aria-label': 'Change order inspector' });
-  const body = h('div', { class: 'md-body' }, masterHost, detail);
+  const body = h('div', { class: 'md-body' });
+  const sep = makeSplitter({ key: 'changes-detail', cssVar: '--md-detail-w', container: body, defaultPx: 540, min: 380, max: 820, invert: true });
+  body.append(masterHost, sep, detail);
 
   const closeDetail = () => {
     selectedId = null;
@@ -60,41 +64,95 @@ export async function renderChanges(container, _m, params, { setTitle }) {
           : d.state === 'implemented'
             ? 'Implemented. All affected revisions are released.'
             : 'Draft. Attach affected files and submit for review.';
-      mount(detail,
-        h('div', { class: 'md-detail-h' },
-          h('span', { class: 'id-stamp' }, d.number),
-          stateChip(d.state, CO_LABEL[d.state]),
-          h('span', { class: 'spacer' }),
-          h('a', { class: 'btn sm', href: `#/change/${c.id}` }, icon('external', 13), 'Full screen'),
+      const approvePreflight = () => preflightDialog({
+        title: `Approve ${d.number}`,
+        tier: 'medium',
+        confirmLabel: 'Approve ECO',
+        checkboxLabel: 'I verify affected files, revisions, and parent impacts for this ECO',
+        rationaleLabel: 'Approval decision note',
+        rationalePlaceholder: 'e.g. Verified form/fit/function impact and drawing updates',
+        consequences: [
+          `Records your approval on ${d.number} (${(d.items || []).length} affected file(s))`,
+          'Once all approvers agree, ECO unlocks for Implementation & Release',
+          'Decision is permanently recorded in the Audit Chain',
+        ],
+        onConfirm: async ({ rationale }) => {
+          const res = await post(`/api/changes/${c.id}/decide`, { decision: 'approved', comment: rationale });
+          showReceipt(`Approved ${d.number}`, res?.audit_receipt);
+          changed();
+          await load();
+          openDetail(c);
+        },
+      });
+      const implementPreflight = () => preflightDialog({
+        title: `Implement ${d.number}`,
+        tier: 'medium',
+        confirmLabel: 'Implement & Release',
+        checkboxLabel: 'I verify all affected files are checked in and ready to freeze',
+        rationaleLabel: 'Implementation rationale',
+        rationalePlaceholder: 'e.g. All revisions reviewed and ready for production release',
+        consequences: [
+          `Releases ${(d.items || []).length} affected file(s) permanently at their new revisions`,
+          'Marks superseded revisions read-only and notifies subsystem members',
+          'Action is permanently recorded in the Audit Chain',
+        ],
+        onConfirm: async ({ rationale }) => {
+          const res = await post(`/api/changes/${c.id}/implement`, { comment: rationale });
+          showReceipt(`Implemented ${d.number}`, res?.audit_receipt);
+          changed();
+          await load();
+          openDetail(c);
+        },
+      });
+      const affectedTable = (d.items || []).length
+        ? h('table', { class: 'tbl' },
+          h('thead', null, h('tr', null, ['PN', 'File', 'Rev', 'State'].map(t => h('th', null, t)))),
+          h('tbody', null, d.items.map(it => h('tr', null,
+            h('td', { class: 'mono small' }, it.document?.part_number || ''),
+            h('td', null, h('a', { href: `#/doc/${it.document_id}` }, it.document ? fileNameEl(it.document.filename) : `Document #${it.document_id}`)),
+            h('td', { class: 'mono small nowrap' }, it.from_revision ? `${it.from_revision} -> ${it.to_revision || it.document?.revision || ''}` : (it.document ? it.document.revision : '')),
+            h('td', null, it.document ? stateChip(it.document.state) : null)))))
+        : h('div', { class: 'small muted', style: { padding: '8px 12px' } }, 'No affected files attached yet.');
+      const approvalsTable = (d.approvers || []).length
+        ? h('table', { class: 'tbl' },
+          h('thead', null, h('tr', null, ['#', 'Approver', 'Decision', 'When'].map(t => h('th', null, t)))),
+          h('tbody', null, d.approvers.map((a, idx) => {
+            const u = userMap.get(a.user_id);
+            const who = a.name || a.full_name || u?.full_name || a.username || `User #${a.user_id}`;
+            const role = u?.role ? u.role.charAt(0).toUpperCase() + u.role.slice(1) : '';
+            return h('tr', null,
+              h('td', { class: 'mono small' }, String(a.step || idx + 1)),
+              h('td', null, userChip(who, role, true)),
+              h('td', null, stateChip(a.decision, DECISION[a.decision] || a.decision)),
+              h('td', { class: 'mono small muted nowrap' }, fmtIsoDateTime(a.decided_at)));
+          })))
+        : h('div', { class: 'small muted', style: { padding: '8px 12px' } }, 'No approvers assigned.');
+      mount(detail, formalSheet({
+        typeTag: 'ECO',
+        idText: d.number,
+        title: d.title,
+        stateEl: stateChip(d.state, CO_LABEL[d.state]),
+        stepperEl: lifecyclePipe([['draft', 'Draft'], ['submitted', 'In Review'], ['approved', 'Approved'], ['implemented', 'Released']], d.state, nextHint),
+        headerActions: h('div', { class: 'row', style: { gap: '4px' } },
+          h('a', { class: 'btn sm', href: `#/change/${c.id}` }, icon('external', 13), 'Full'),
           h('button', { class: 'btn ghost icon', 'aria-label': 'Close inspector', onclick: closeDetail }, icon('x', 15))),
-        h('div', { class: 'md-detail-b' },
-          lifecyclePipe([['draft', 'Draft'], ['submitted', 'In Review'], ['approved', 'Approved'], ['implemented', 'Released']], d.state, nextHint),
-          h('div', null,
-            h('h2', { style: { marginBottom: '4px' } }, d.title),
-            d.reason ? h('p', { class: 'small muted pre', style: { margin: 0 } }, d.reason) : null),
-          canAct ? h('div', { class: 'row', style: { gap: '6px' } },
-            h('button', { class: 'btn primary sm', onclick: () => quickAct('decide', { decision: 'approved', comment: '' }, 'Approved') }, icon('check', 14), 'Approve'),
-            h('button', { class: 'btn danger sm', onclick: () => quickAct('decide', { decision: 'rejected', comment: 'Rejected from inspector' }, 'Rejected') }, icon('x', 14), 'Reject')) : null,
-          h('div', null,
-            h('h3', { style: { marginBottom: '6px' } }, `Affected files (${(d.items || []).length})`),
-            (d.items || []).length ? h('div', { style: { border: '1px solid var(--line)' } },
-              d.items.map(it => h('a', { class: 'wb-row', href: `#/doc/${it.document_id}` },
-                it.document ? fileNameEl(it.document.filename) : h('span', { class: 'fn' }, `Document #${it.document_id}`),
-                it.document ? revStamp(it.document.revision) : null,
-                it.document ? stateChip(it.document.state) : null)))
-              : h('div', { class: 'small muted' }, 'No affected files attached yet.')),
-          h('div', null,
-            h('h3', { style: { marginBottom: '6px' } }, `Approvals (${(d.approvers || []).length})`),
-            (d.approvers || []).length ? h('div', { style: { border: '1px solid var(--line)' } },
-              d.approvers.map(a => {
-                const u = userMap.get(a.user_id);
-                const who = a.name || a.full_name || u?.full_name || a.username || `User #${a.user_id}`;
-                const role = u?.role ? u.role.charAt(0).toUpperCase() + u.role.slice(1) : '';
-                return h('div', { class: 'wb-row' },
-                  h('span', { class: 'fn' }, userChip(who, role, true)),
-                  stateChip(a.decision, DECISION[a.decision] || a.decision));
-              }))
-              : h('div', { class: 'small muted' }, 'No approvers assigned.'))));
+        compact: true,
+        accountability: [
+          { label: 'Requested By', value: d.requested_by_name, asUser: true },
+          { label: 'Timestamp', value: h('span', { class: 'mono' }, fmtIsoDateTime(d.created_at)) },
+          { label: 'Priority / Scope', value: d.priority || 'normal' },
+          { label: 'Audit Record', value: auditCell(d.audit_receipt) },
+        ],
+        rationale: h('div', { class: 'pre' }, d.reason || 'No rationale recorded yet.'),
+        affected: affectedTable,
+        approvals: approvalsTable,
+        footerEl: h('div', { class: 'row', style: { gap: '6px', width: '100%' } },
+          canAct ? h('button', { class: 'btn primary sm', onclick: approvePreflight }, icon('check', 13), 'Approve') : null,
+          canAct ? h('button', { class: 'btn danger sm', onclick: () => quickAct('decide', { decision: 'rejected', comment: 'Rejected from inspector' }, 'Rejected') }, icon('x', 13), 'Reject') : null,
+          d.state === 'approved' && can('approver') ? h('button', { class: 'btn primary sm', onclick: implementPreflight }, icon('release', 13), 'Implement') : null,
+          h('span', { class: 'spacer' }),
+          h('a', { class: 'btn sm ghost', href: `#/change/${c.id}` }, 'Open full sheet')),
+      }));
     } catch (e) { fail(e); }
   };
 
@@ -127,13 +185,13 @@ export async function renderChanges(container, _m, params, { setTitle }) {
     emptyText: 'No change orders here.',
     getRowId: p => String(p.data.id),
     columnDefs: [
-      { headerName: 'Number', field: 'number', width: 130, cellClass: 'ag-cell-mono' },
-      { headerName: 'Title', field: 'title', flex: 2, minWidth: 200, cellClass: 'ag-cell-primary' },
-      { headerName: 'Priority', field: 'priority', width: 92, cellClass: 'ag-cell-sec' },
-      { headerName: 'Files', field: 'items', width: 72, cellClass: 'ag-cell-num' },
-      { headerName: 'Requested by', field: 'requested_by_name', width: 160, cellRenderer: p => userChip(p.value) },
-      { headerName: 'Created', field: 'created_at', width: 118, minWidth: 115, cellClass: 'ag-cell-sec', valueFormatter: p => isoDate(p.value) },
-      { headerName: 'State', field: 'state', width: 165, cellRenderer: p => stateChip(p.value, CO_LABEL[p.value]) },
+      { headerName: 'Number', field: 'number', width: 122, minWidth: 112, cellClass: 'ag-cell-mono' },
+      { headerName: 'Title', field: 'title', flex: 2, minWidth: 180, cellClass: 'ag-cell-primary' },
+      { headerName: 'Priority', field: 'priority', width: 88, cellClass: 'ag-cell-sec' },
+      { headerName: 'Files', field: 'items', width: 68, headerClass: 'ag-right-aligned-header', cellClass: 'ag-cell-num' },
+      { headerName: 'Requested by', field: 'requested_by_name', width: 145, cellRenderer: p => userChip(p.value) },
+      { headerName: 'Created', field: 'created_at', width: 112, minWidth: 105, cellClass: 'ag-cell-sec', valueFormatter: p => isoDate(p.value) },
+      { headerName: 'State', field: 'state', width: 155, minWidth: 140, cellRenderer: p => stateChip(p.value, CO_LABEL[p.value]) },
     ],
     onRowClicked: ev => { if (ev.data) openDetail(ev.data); },
     onRowDoubleClicked: ev => { if (ev.data) location.hash = `#/change/${ev.data.id}`; },
@@ -211,7 +269,7 @@ export async function renderChange(container, [id], _p, { setTitle }) {
     steps.forEach(([k, l], i) => {
       if (i) stepper.appendChild(h('span', { class: 'line' }));
       const cls = c.state === 'implemented' || i < idx ? 'done' : i === idx ? 'cur' : '';
-      stepper.appendChild(h('span', { class: `s ${cls}` }, h('span', { class: 'dot' }, cls === 'done' ? '✓' : i + 1), l));
+      stepper.appendChild(h('span', { class: `s ${cls}` }, h('span', { class: 'dot' }, cls === 'done' ? icon('check', 10) : i + 1), l));
     });
     const releasedItems = c.items.filter(i => i.action === 'release' && i.document?.state === 'released');
     const buttons = [];
@@ -224,18 +282,59 @@ export async function renderChange(container, [id], _p, { setTitle }) {
     } else if (c.state === 'submitted' && myAppr?.decision === 'waiting') {
       buttons.push(h('button', { class: 'btn', disabled: true, title: 'The approvers before you on the route decide first; VEGAKosha tells you when it is your turn.' }, icon('check', 16), 'Approve'));
     }
-    if (c.state === 'approved' && can('approver')) buttons.push(h('button', { class: 'btn primary', onclick: async () => {
-      if (await confirmDlg('Implement change', 'Release all affected files at their new revisions?', 'Implement')) act('implement', {}, r => `Implemented: ${(r.done || []).length} file(s) updated`)();
+    if (c.state === 'approved' && can('approver')) buttons.push(h('button', { class: 'btn primary', onclick: () => {
+      preflightDialog({
+        title: `Implement ${c.number}`,
+        tier: 'medium',
+        confirmLabel: 'Implement & Release',
+        checkboxLabel: 'I verify all affected files and revisions are ready for manufacturing freeze',
+        rationaleLabel: 'Implementation rationale',
+        consequences: [
+          `Releases ${c.items.length} affected file(s) permanently at their new revisions`,
+          'Marks superseded revisions read-only and notifies subsystem members',
+          'Action is permanently logged in the Audit Chain',
+        ],
+        onConfirm: async ({ rationale }) => {
+          const r = await post(`/api/changes/${id}/implement`, { comment: rationale });
+          showReceipt(`Implemented ${c.number}: ${(r.done || []).length} file(s) updated`, r?.audit_receipt);
+          changed();
+          draw(r);
+        },
+      });
     } }, icon('release', 16), 'Implement'));
     if (!['implemented', 'cancelled'].includes(c.state) && (mineReq || can('approver'))) buttons.push(h('button', { class: 'btn ghost', onclick: async () => {
       if (await confirmDlg('Cancel change order', `Cancel ${c.number}?`, 'Cancel change order', true)) act('cancel', {}, 'Cancelled')();
     } }, 'Cancel order'));
 
     const decide = decision => {
-      const cm = h('textarea', { class: 'input', id: 'dc', placeholder: decision === 'rejected' ? 'What needs to change? (required)' : 'Optional comment' });
-      dialog({ title: decision === 'approved' ? 'Approve change' : 'Reject change', body: h('div', { class: 'field' }, h('label', { for: 'dc' }, 'Comment'), cm),
-        actions: [{ label: 'Cancel' }, { label: decision === 'approved' ? 'Approve' : 'Reject', primary: decision === 'approved', danger: decision === 'rejected', onClick: async () => {
-          const r = await post(`/api/changes/${id}/decide`, { decision, comment: cm.value }); toast(decision === 'approved' ? 'Approved' : 'Rejected', 'ok'); changed(); draw(r);
+      if (decision === 'approved') {
+        preflightDialog({
+          title: `Approve ${c.number}`,
+          tier: 'medium',
+          confirmLabel: 'Approve ECO',
+          checkboxLabel: 'I verify geometry, BOM, and parent impacts for this ECO',
+          rationaleLabel: 'Approval decision note',
+          consequences: [
+            `Records your approval on ${c.number} (${c.items.length} affected file(s))`,
+            'Once all approvers agree, ECO unlocks for Implementation & Release',
+            'Decision is permanently recorded in the Audit Chain',
+          ],
+          onConfirm: async ({ rationale }) => {
+            const r = await post(`/api/changes/${id}/decide`, { decision: 'approved', comment: rationale });
+            showReceipt(`Approved ${c.number}`, r?.audit_receipt);
+            changed();
+            draw(r);
+          },
+        });
+        return;
+      }
+      const cm = h('textarea', { class: 'input', id: 'dc', placeholder: 'What needs to change? (required)' });
+      dialog({ title: 'Reject change', body: h('div', { class: 'field' }, h('label', { for: 'dc' }, 'Comment'), cm),
+        actions: [{ label: 'Cancel' }, { label: 'Reject', danger: true, onClick: async () => {
+          if (!cm.value.trim()) { toast('Say why you are rejecting this change.', 'err'); return false; }
+          const r = await post(`/api/changes/${id}/decide`, { decision: 'rejected', comment: cm.value });
+          showReceipt(`Rejected ${c.number}`, r?.audit_receipt);
+          changed(); draw(r);
         } }] });
     };
 
@@ -332,7 +431,7 @@ function impactPanel(c, editable, draw) {
     h('section', { class: 'panel' }, h('div', { class: 'panel-h' }, h('h2', null, 'When it takes effect')), h('div', { class: 'panel-b col' },
       h('div', { class: 'field' }, h('label', { for: 'co-eff' }, 'Takes effect'), eff),
       c.effectivity === 'date' ? h('div', { class: 'field' }, h('label', { for: 'co-eff-date' }, 'From'), day) : null,
-      c.effectivity === 'serial' ? h('div', { class: 'field' }, h('label', { for: 'co-eff-serial' }, 'From machine serial'), serial) : null,
+      c.effectivity === 'serial' ? h('div', { class: 'field' }, h('label', { for: 'co-eff-serial' }, 'From unit serial'), serial) : null,
       c.effectivity === 'immediate' ? h('div', { class: 'banner small err' }, icon('warn'), h('div', null, 'Open work orders are affected too: notify the shop floor after implementing. Say in the reason why it cannot wait.')) : null,
       parentsMissing.length ? h('div', { class: 'banner small' }, icon('warn'), h('div', null, 'These assemblies use a part this change replaces; add them so they get a new revision with the new part: ',
         parentsMissing.map(p => `${p.part_number} (uses ${p.uses})`).join(', '), '.')) : null)));

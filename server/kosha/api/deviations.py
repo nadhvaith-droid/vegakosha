@@ -17,7 +17,8 @@ def _filters(req: Req) -> dict:
 
 
 def _detail(req: Req, dev_id: int | None = None, **extra) -> dict:
-    return {**deviations.detail(dev_id or req.int_param("id"), req.user), **extra}
+    did = dev_id or req.int_param("id")
+    return {**deviations.detail(did, req.user), "audit_receipt": db.latest_audit("deviation", did), **extra}
 
 
 @api("GET", "/api/deviations")

@@ -64,8 +64,7 @@ export async function renderTransmittals(container, _m, params, { setTitle }) {
   let t;
   q.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => draw().catch(fail), 250); });
   mount(container, h('div', { class: 'page-pad' },
-    h('div', { class: 'page-head' }, h('div', { style: { flex: 1 } }, h('h1', null, 'Transmittals'),
-      h('div', { class: 'sub' }, 'Which revisions went to which supplier or customer, when and why. You see what you sent; approvers see everything.'))),
+    h('div', { class: 'page-head' }, h('div', { style: { flex: 1 } }, h('h1', null, 'Transmittals'))),
     h('div', { style: { marginBottom: '12px' } }, q),
     h('div', { class: 'panel', style: { overflow: 'auto' } }, h('table', { class: 'tbl' },
       h('thead', null, h('tr', null, ['Number', 'To', 'Order', 'Files', 'Sent', 'Link', ''].map(x => h('th', null, x)))), tbody))));

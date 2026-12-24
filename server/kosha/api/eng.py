@@ -20,6 +20,19 @@ log = logging.getLogger("kosha.api.eng")
 ITEM_EDITABLE = ("description", "material", "uom", "make_buy", "weight_kg", "item_group", "item_type")
 
 
+def _decorate_item_contract(it: dict) -> dict:
+    out = dict(it)
+    out["item_uuid"] = out.get("item_uuid") or ""
+    out["make_or_buy"] = out.get("make_or_buy") or out.get("make_buy") or ""
+    hw = db.scalar(
+        "SELECT hardware_status FROM bom_lines WHERE child_item_id = ? AND hardware_status != 'unset' "
+        "ORDER BY id DESC LIMIT 1",
+        (out["id"],),
+    ) or "unset"
+    out["hardware_status"] = hw
+    return out
+
+
 @api("GET", "/api/items")
 def items(req: Req):
     q = (req.q("q") or "").strip()
@@ -41,9 +54,8 @@ def items(req: Req):
             sql += " AND id < ?"
             params.append(after)
         rows, nxt = apisafety.next_cursor(db.rows(sql + " ORDER BY id DESC LIMIT ?", [*params, limit + 1]), limit)
-        return {"items": rows, "next_cursor": nxt}
+        return {"items": [_decorate_item_contract(r) for r in rows], "next_cursor": nxt}
     if q:
-        # an OEM part number or the customer's part number finds the company's part as well
         rows = db.rows("SELECT * FROM items i WHERE (part_number LIKE ? OR description LIKE ? OR customer_part_number "
                        "LIKE ? OR id IN (SELECT item_id FROM item_oem_refs WHERE deleted = 0 AND (oem_part_number LIKE ? "
                        "OR oem_model LIKE ?)))" + access.scope().items() + " ORDER BY part_number LIMIT ?",
@@ -51,7 +63,7 @@ def items(req: Req):
     else:
         rows = db.rows("SELECT * FROM items i WHERE 1 = 1" + access.scope().items() + " ORDER BY updated_at DESC LIMIT ?",
                        (limit,))
-    return {"items": rows}
+    return {"items": [_decorate_item_contract(r) for r in rows]}
 
 
 @api("POST", "/api/items", role="engineer")
@@ -68,8 +80,17 @@ def create_item(req: Req):
         if upd:
             db.update("items", iid, upd)
         db.audit(req.uid, "item_create", "item", iid, pn)
-    addins.registry.emit("item.created", {"item_id": iid, "part_number": pn, "user_id": req.uid})
-    return {"item": db.one("SELECT * FROM items WHERE id = ?", (iid,))}
+    created = _decorate_item_contract(db.one("SELECT * FROM items WHERE id = ?", (iid,)))
+    addins.registry.emit("item.created", {
+        "item_id": iid,
+        "item_uuid": created["item_uuid"],
+        "part_number": pn,
+        "revision": created.get("revision") or "A",
+        "make_or_buy": created["make_or_buy"],
+        "hardware_status": "unset",
+        "user_id": req.uid,
+    })
+    return {"item": created}
 
 
 @api("GET", "/api/items/{id:int}")
@@ -90,7 +111,7 @@ def item_by_uuid(req: Req):
 
 def _item_detail(it: dict) -> dict:
     iid = it["id"]
-    it = dict(it)
+    it = _decorate_item_contract(it)
     it["props"] = json.loads(it.pop("props_json") or "{}")
     names = lifecycle.user_names()
     docs = _with_preview(db.rows(DOC_SELECT + "WHERE d.item_id = ? AND d.deleted = 0" + access.scope().documents(),
@@ -226,8 +247,25 @@ def release_bom(req: Req):
         raise conflict("The BOM is empty.", "bom_empty")
     db.update("boms", bid, {"state": "released", "updated_at": db.now(), "released_at": db.now()})
     db.audit(req.uid, "bom_release", "bom", bid, f"{b['part_number']} rev {b['revision']}")
-    addins.registry.emit("bom.released", {"bom_id": bid, "part_number": b["part_number"], "revision": b["revision"],
-                                          "user_id": req.uid})
+    bom_lines = boms.lines(bid)
+    addins.registry.emit("bom.released", {
+        "bom_id": bid,
+        "item_uuid": b.get("item_uuid") or "",
+        "part_number": b["part_number"],
+        "revision": b["revision"],
+        "lines": [
+            {
+                "item_uuid": ln.get("item_uuid") or "",
+                "part_number": ln.get("part_number") or "",
+                "revision": ln.get("revision") or "",
+                "qty": ln.get("qty") or 0,
+                "make_or_buy": ln.get("make_or_buy") or ln.get("make_buy") or "",
+                "hardware_status": ln.get("hardware_status") or "unset",
+            }
+            for ln in bom_lines
+        ],
+        "user_id": req.uid,
+    })
     return {"ok": True}
 
 
@@ -309,7 +347,8 @@ def create_change(req: Req):
 
 @api("GET", "/api/changes/{id:int}")
 def get_change(req: Req):
-    return changes.detail(req.int_param("id"), req.user)
+    cid = req.int_param("id")
+    return {**changes.detail(cid, req.user), "audit_receipt": db.latest_audit("change_order", cid)}
 
 
 @api("PATCH", "/api/changes/{id:int}", role="engineer")
@@ -369,18 +408,20 @@ def use_change_route(req: Req):
 
 @api("POST", "/api/changes/{id:int}/decide", role="viewer")
 def decide_change(req: Req):
-    changes.decide(req.user, req.int_param("id"), req.b("decision") or "", req.b("comment") or "")
-    co = changes.co_or_404(req.int_param("id"))
+    cid = req.int_param("id")
+    changes.decide(req.user, cid, req.b("decision") or "", req.b("comment") or "")
+    co = changes.co_or_404(cid)
     if co["state"] == "approved":
         addins.registry.emit("eco.approved", {"change_id": co["id"], "number": co["number"], "user_id": req.uid})
-    return changes.detail(req.int_param("id"), req.user)
+    return {**changes.detail(cid, req.user), "audit_receipt": db.latest_audit("change_order", cid)}
 
 
 @api("POST", "/api/changes/{id:int}/implement", role="engineer")
 def implement_change(req: Req):
-    res = changes.implement(req.user, req.int_param("id"))
-    addins.registry.emit("change.implemented", {"change_id": req.int_param("id"), "user_id": req.uid})
-    return {**changes.detail(req.int_param("id"), req.user), **res}
+    cid = req.int_param("id")
+    res = changes.implement(req.user, cid)
+    addins.registry.emit("change.implemented", {"change_id": cid, "user_id": req.uid})
+    return {**changes.detail(cid, req.user), **res, "audit_receipt": db.latest_audit("change_order", cid)}
 
 
 @api("POST", "/api/changes/{id:int}/cancel", role="engineer")

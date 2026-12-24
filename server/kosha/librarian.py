@@ -601,3 +601,91 @@ def start_worker() -> None:
     _worker_started = True
     t = threading.Thread(target=_worker_loop, name="kosha-librarian", daemon=True)
     t.start()
+
+
+def find_root_assemblies(folder_id: int) -> list[dict]:
+    """Candidate Master Assembly Finder for legacy rescue triage folders.
+    Inspects file_references within the folder subtree and ranks .sldasm / .kicad_pro / .kicad_pcb
+    roots that have zero parents and the most descendants."""
+    folder_ids: list[int] = []
+    queue = [int(folder_id)]
+    seen_f: set[int] = set()
+    while queue:
+        fid = queue.pop(0)
+        if fid in seen_f:
+            continue
+        seen_f.add(fid)
+        folder_ids.append(fid)
+        for ch in db.rows("SELECT id FROM folders WHERE parent_id = ?", (fid,)):
+            queue.append(int(ch["id"]))
+    if not folder_ids:
+        return []
+
+    ph = ",".join("?" * len(folder_ids))
+    docs = db.rows(
+        f"SELECT id, folder_id, filename, part_number, revision, state, updated_at, ext "
+        f"FROM documents WHERE folder_id IN ({ph}) AND deleted = 0",
+        tuple(folder_ids),
+    )
+    by_id = {int(d["id"]): d for d in docs}
+    doc_ids = set(by_id.keys())
+    if not doc_ids:
+        return []
+
+    children_map: dict[int, set[int]] = {did: set() for did in doc_ids}
+    parent_count: dict[int, int] = {did: 0 for did in doc_ids}
+
+    dph = ",".join("?" * len(doc_ids))
+    refs = db.rows(
+        f"SELECT pv.document_id AS parent_document_id, cv.document_id AS child_document_id "
+        f"FROM file_references fr "
+        f"JOIN versions pv ON pv.id = fr.parent_file_version_id "
+        f"JOIN versions cv ON cv.id = fr.child_file_version_id "
+        f"WHERE pv.document_id IN ({dph}) AND cv.document_id IN ({dph})",
+        tuple(doc_ids) + tuple(doc_ids),
+    )
+    for r in refs:
+        pid = int(r["parent_document_id"])
+        cid = int(r["child_document_id"])
+        if pid != cid and cid not in children_map[pid]:
+            children_map[pid].add(cid)
+            parent_count[cid] += 1
+
+    def _descendants(root_did: int) -> int:
+        visited: set[int] = set()
+        stack = list(children_map.get(root_did, ()))
+        while stack:
+            cur = stack.pop()
+            if cur in visited or cur == root_did:
+                continue
+            visited.add(cur)
+            stack.extend(children_map.get(cur, ()))
+        return len(visited)
+
+    target_exts = {"sldasm", "kicad_pro", "kicad_pcb"}
+    candidates = []
+    for d in docs:
+        ext = (d.get("ext") or (d["filename"].rsplit(".", 1)[-1] if "." in d["filename"] else "")).lower()
+        if ext not in target_exts:
+            continue
+        did = int(d["id"])
+        p_cnt = parent_count.get(did, 0)
+        d_cnt = len(children_map.get(did, ()))
+        tot = _descendants(did)
+        candidates.append({
+            "document_id": did,
+            "filename": d["filename"],
+            "part_number": d.get("part_number") or "",
+            "revision": d.get("revision") or "",
+            "state": d.get("state") or "in_work",
+            "ext": ext,
+            "folder_id": d["folder_id"],
+            "direct_children": d_cnt,
+            "total_descendants": tot,
+            "parent_count": p_cnt,
+            "is_root": p_cnt == 0,
+            "updated_at": d.get("updated_at") or "",
+        })
+
+    candidates.sort(key=lambda c: (0 if c["is_root"] else 1, -c["total_descendants"], -c["direct_children"], c["filename"].lower()))
+    return candidates

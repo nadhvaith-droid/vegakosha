@@ -2,16 +2,19 @@
 // The Explorer: folders, files, ribbon, preview pane, right-click menus, drag & drop.
 import {
   S, h, mount, clear, icon, get, post, patch, del, upload, resumableUpload, RESUMABLE_FROM, toast, fail, busy, dialog, confirmDlg, prompt,
-  contextMenu, closeMenu, stateChip, typeChip, fileNameEl, stripPnPrefix, revStamp, userChip, lockBadge, lifecyclePipe,
-  fmtDate, ago, fmtSize, fileUrl, downloadDoc, store, can, thumb, STATE_PLAIN, STATE_LABEL,
+  contextMenu, closeMenu, stateChip, typeChip, cadIcon, fileNameEl, stripPnPrefix, revStamp, userChip, lockBadge, lifecyclePipe,
+  fmtDate, ago, fmtSize, fileUrl, downloadDoc, store, can, thumb, makeSplitter, STATE_PLAIN, STATE_LABEL,
 } from './core.js';
 import { openViewer } from './viewer.js';
 import { mountGrid, isoDate } from './grid.js';
 import { createNamingWidget } from './naming.js?v=20261221a';
+import { preflightDialog, showReceipt } from './preflight.js';
+import { openProgressModal } from './progress.js';
+import { auditCell } from './sheet.js';
 import {
-  isBridgeConnected, localFilesForFolder, localStatusFor, syncNow,
+  isBridgeConnected, localFilesForFolder, localStatusFor, syncNow, startBridge,
   createFromTemplate, openInApp, readLocalFile, markSynced,
-} from './bridge.js?v=20261206k';
+} from './bridge.js?v=20261224b';
 
 const NATIVE_EXTS = new Set(['sldprt', 'sldasm', 'slddrw', 'kicad_pro', 'kicad_sch', 'kicad_pcb', 'docx', 'xlsx', 'pptx', 'step', 'stp', 'dxf']);
 
@@ -57,6 +60,13 @@ export async function renderExplorer(container, [folderParam], params, { setTitl
   if (params.select) { E.sel = new Set([`d:${params.select}`]); E.focus = `d:${params.select}`; }
   renderAll();
   ui.list.focus({ preventScroll: true });
+  if (params.new === '1' && can('engineer')) {
+    history.replaceState(null, '', E.cur ? `#/files/${E.cur}` : '#/files');
+    setTimeout(() => {
+      const btn = ui?.toolbar?.querySelector('button[title*="template" i]') || ui?.toolbar?.querySelector('button');
+      if (btn) openNewDesignMenu({ currentTarget: btn });
+    }, 60);
+  }
   const onKey = e => globalKeys(e);
   const onLocal = () => { if (ui) { renderList(); renderSelection(); } };
   document.addEventListener('keydown', onKey);
@@ -222,7 +232,12 @@ function buildLayout(container) {
   const tree = h('div', { class: 'ex-tree', role: 'tree', 'aria-label': 'Quick views and subsystems' });
   const list = h('div', { class: 'ex-list', tabindex: '0', role: 'grid', 'aria-label': 'Files' });
   const preview = h('aside', { class: 'ex-preview', 'aria-label': 'Inspection pane' });
-  const body = h('div', { class: `ex-body ${E.showPreview ? '' : 'no-preview'} ${E.dock === 'bottom' ? 'dock-bottom' : ''}` }, tree, list, preview);
+  const body = h('div', { class: `ex-body ${E.showPreview ? '' : 'no-preview'} ${E.dock === 'bottom' ? 'dock-bottom' : ''}` });
+  const treeSep = makeSplitter({ key: 'ex-tree', cssVar: '--ex-tree-w', container: body, defaultPx: 216, min: 150, max: 380 });
+  treeSep.classList.add('splitter-tree');
+  const pvSep = makeSplitter({ key: 'ex-pv', cssVar: '--ex-pv-w', container: body, defaultPx: 390, min: 280, max: 640, invert: true });
+  pvSep.classList.add('splitter-pv');
+  body.append(tree, treeSep, list, pvSep, preview);
   const status = h('div', { class: 'statusbar', role: 'status' });
   mount(container, h('div', { class: 'explorer' }, toolbar, addr, govBar, body, status));
   ui = { toolbar, crumbs, govBar, tree, list, preview, body, status, filter };
@@ -374,7 +389,7 @@ function columnMenu(e) {
   e.preventDefault();
   const b = e.currentTarget.getBoundingClientRect();
   contextMenu(b.left, b.bottom + 4, COLS.filter(c => !c[3]).map(([k, label]) => ({
-    label: `${E.visibleCols.has(k) ? '✓ ' : '   '}${label}`,
+    label: `${E.visibleCols.has(k) ? '● ' : '   '}${label}`,
     run: () => {
       if (E.visibleCols.has(k)) E.visibleCols.delete(k); else E.visibleCols.add(k);
       store('ex_cols', [...E.visibleCols]);
@@ -405,7 +420,7 @@ function renderList() {
     {
       headerName: 'Name',
       field: 'filename',
-      flex: 2,
+      flex: 1,
       minWidth: 220,
       cellClass: 'ag-cell-primary',
       cellRenderer: p => {
@@ -413,22 +428,43 @@ function renderList() {
         if (!r) return '';
         let displayName = r.kind === 'folder' && /^Training\b/i.test(r.filename) && r.filename.includes('safe to try') ? 'Training Sandbox' : r.filename;
         if (r.kind === 'doc' && showPnCol && r.part_number) displayName = stripPnPrefix(displayName, r.part_number);
+        let refBadge = null;
+        if (r.kind === 'doc' && (r.ref_count || 0) > 0) {
+          const preview = r.ref_preview || [];
+          const unpushed = preview.filter(fn => localStatusFor(`${E.data?.folder?.path || ''}/${fn}`) === 'local_only').length;
+          refBadge = h('button', {
+            type: 'button',
+            class: `ref-chip ${unpushed ? 'warn' : ''}`,
+            title: `${preview.join('\n')}${r.ref_count > preview.length ? `\n+${r.ref_count - preview.length} more` : ''}`,
+            onclick: e => {
+              e.stopPropagation();
+              E.sel = new Set([r.key]);
+              E.inspectTab = 'where';
+              E.showPreview = true;
+              store('inspectTab', 'where');
+              store('preview', true);
+              ui.body.classList.remove('no-preview');
+              renderSelection();
+            },
+          }, unpushed ? `↳ ${unpushed} unpushed` : `↳ ${r.ref_count} ref${r.ref_count === 1 ? '' : 's'}`);
+        }
         return h('div', { class: 'name' },
-          r.kind === 'folder' ? icon('folder', 16, 'ft-ic ft-asm') : null,
+          r.kind === 'folder' ? icon('folder', 16, 'ft-ic ft-asm') : cadIcon(r.filename, 15),
           r.kind === 'folder' ? h('span', { class: 'fn', title: r.filename }, displayName) : fileNameEl(displayName, r.filename),
-          r.standard_part ? h('span', { class: 'chip std', title: `Duplicate of standard part ${r.standard_part}` }, 'Use ' + r.standard_part) : null);
+          r.standard_part ? h('span', { class: 'chip std', title: `Duplicate of standard part ${r.standard_part}` }, 'Use ' + r.standard_part) : null,
+          refBadge);
       },
     },
   ];
   if (showPnCol) {
-    colDefs.push({ headerName: 'PN', field: 'part_number', width: 120, minWidth: 105, cellClass: 'ag-cell-mono', valueFormatter: p => p.value || '' });
+    colDefs.push({ headerName: 'PN', field: 'part_number', width: 112, minWidth: 108, cellClass: 'ag-cell-mono', valueFormatter: p => p.value || '' });
   }
   if (E.visibleCols.has('state')) {
     colDefs.push({
       headerName: 'State',
       field: 'state',
-      width: 132,
-      minWidth: 112,
+      width: 105,
+      minWidth: 102,
       cellRenderer: p => {
         const r = p.data;
         if (!r || r.kind === 'folder') return '';
@@ -448,8 +484,8 @@ function renderList() {
     colDefs.push({
       headerName: 'Rev',
       field: 'revision',
-      width: 80,
-      minWidth: 74,
+      width: 76,
+      minWidth: 72,
       cellRenderer: p => (p.data?.kind === 'doc' ? revStamp(p.value) : ''),
     });
   }
@@ -457,8 +493,8 @@ function renderList() {
     colDefs.push({
       headerName: 'Version',
       field: 'version',
-      width: 96,
-      minWidth: 80,
+      width: 68,
+      minWidth: 64,
       cellClass: 'ag-cell-mono',
       cellRenderer: p => {
         const r = p.data;
@@ -474,8 +510,8 @@ function renderList() {
     colDefs.push({
       headerName: 'Locked By',
       field: 'checked_out_name',
-      width: 130,
-      minWidth: 108,
+      width: 110,
+      minWidth: 104,
       cellRenderer: p => {
         const r = p.data;
         if (!r || r.kind !== 'doc' || !r.checked_out_by) return '';
@@ -489,7 +525,7 @@ function renderList() {
       headerName: 'Owner',
       field: 'created_by_name',
       width: 150,
-      minWidth: 120,
+      minWidth: 136,
       cellRenderer: p => (p.data?.kind === 'doc' ? userChip(p.value) : ''),
     });
   }
@@ -497,8 +533,8 @@ function renderList() {
     colDefs.push({
       headerName: 'Updated',
       field: 'updated_at',
-      width: 118,
-      minWidth: 115,
+      width: 105,
+      minWidth: 102,
       cellClass: 'ag-cell-sec',
       valueGetter: p => (p.data?.kind === 'folder' ? p.data.created_at : p.data?.updated_at),
       valueFormatter: p => isoDate(p.value),
@@ -509,7 +545,7 @@ function renderList() {
       headerName: 'Description',
       field: 'description',
       flex: 1,
-      minWidth: 140,
+      minWidth: 160,
       valueGetter: p => (p.data?.kind === 'folder' ? `${p.data.files} file${p.data.files === 1 ? '' : 's'}` : (p.data?.description || '')),
     });
   }
@@ -518,6 +554,7 @@ function renderList() {
   ui.grid = mountGrid(ui.list, {
     rowData: rs,
     columnDefs: colDefs,
+    autoSize: false,
     rowSelection: 'multiple',
     getRowId: p => p.data.key,
     onSelectionChanged: ev => {
@@ -526,6 +563,11 @@ function renderList() {
       E.sel = new Set(picked.map(r => r.key));
       E.focus = picked.length ? picked[picked.length - 1].key : null;
       E.anchor = E.focus;
+      if (picked.length && !E.showPreview) {
+        E.showPreview = true;
+        store('preview', true);
+        ui.body.classList.remove('no-preview');
+      }
       renderSelection(true);
     },
     onRowDoubleClicked: ev => { if (ev.data) open(ev.data); },
@@ -585,10 +627,16 @@ function renderTiles(rs) {
   const grid = h('div', { class: 'ex-tiles' });
   for (const r of rs) {
     const t = h('div', { class: `tile ${E.sel.has(r.key) ? 'sel' : ''}`, 'data-key': r.key, role: 'gridcell', 'aria-selected': String(E.sel.has(r.key)) },
-      h('div', { class: 'tim' }, r.kind === 'folder' ? icon('folder', 48) : (r.preview_kind ? h('img', { src: fileUrl(r.id, 'preview', r.version), alt: '', loading: 'lazy' }) : icon('file', 40))),
-      h('div', { class: 'tb' }, h('b', { class: 'ellipsis', title: r.filename }, r.filename),
-        r.kind === 'doc' ? h('div', { class: 'row' }, stateChip(r.state), h('span', { class: 'muted' }, `Rev ${r.revision}`),
-          r.checked_out_by ? h('span', { class: 'chip out' }, icon('checkout', 12)) : null) : h('span', { class: 'muted' }, `${r.files} files`)));
+      h('div', { class: 'tim' }, r.kind === 'folder' ? icon('folder', 44, 'ft-ic ft-asm') : (r.preview_kind ? h('img', { src: fileUrl(r.id, 'preview', r.version), alt: '', loading: 'lazy' }) : cadIcon(r.filename, 36))),
+      h('div', { class: 'tb' },
+        h('div', { class: 'row', style: { gap: '5px', minWidth: 0 } },
+          r.kind === 'folder' ? null : cadIcon(r.filename, 14),
+          h('b', { class: 'ellipsis', style: { flex: 1, fontSize: '12.5px' }, title: r.filename }, r.kind === 'doc' && r.part_number ? stripPnPrefix(r.filename, r.part_number) : r.filename)),
+        r.kind === 'doc' ? h('div', { class: 'row wrap', style: { gap: '6px' } },
+          r.part_number ? h('span', { class: 'mono small muted' }, r.part_number) : null,
+          revStamp(r.revision),
+          stateChip(r.state),
+          r.checked_out_by ? h('span', { class: 'chip out', title: r.checked_out_name }, icon('checkout', 12)) : null) : h('span', { class: 'muted small' }, `${r.files} files`)));
     attachRowEvents(t, r);
     grid.appendChild(t);
   }
@@ -754,14 +802,19 @@ function renderToolbar() {
       class: 'btn ghost sm',
       title: isBridgeConnected() ? 'Sync C:\\Kosha\\ now (connected)' : 'Refresh Explorer & ping VEGAKosha Desktop',
       onclick: async () => {
-        try { if (isBridgeConnected()) await syncNow(); } catch (e) { /* offline */ }
+        try {
+          startBridge(true);
+          if (isBridgeConnected()) await syncNow();
+        } catch (e) { /* offline */ }
         await refresh();
         toast(isBridgeConnected() ? 'Synced with C:\\Kosha\\' : 'Refreshed Explorer', 'ok');
       },
     }, icon('refresh', 14), 'Sync'),
     h('button', { class: 'btn ghost sm', title: 'Choose which columns to show', onclick: e => columnMenu(e) }, 'Columns ▾'),
     h('button', { class: 'btn ghost sm', title: 'Toggle inspection pane position (right or bottom)', onclick: () => { E.dock = E.dock === 'right' ? 'bottom' : 'right'; store('inspectDock', E.dock); ui.body.classList.toggle('dock-bottom', E.dock === 'bottom'); } }, 'Dock'),
-    h('button', { class: 'btn ghost icon', 'aria-label': 'Switch view', title: 'Details / tiles view', onclick: () => { E.view = E.view === 'details' ? 'tiles' : 'details'; store('view', E.view); renderList(); } }, icon('grid', 15)),
+    h('div', { class: 'seg', role: 'group', 'aria-label': 'View mode' },
+      h('button', { type: 'button', 'aria-pressed': String(E.view !== 'tiles'), title: 'List table view', onclick: () => { E.view = 'details'; store('view', E.view); renderList(); renderToolbar(); } }, 'List'),
+      h('button', { type: 'button', 'aria-pressed': String(E.view === 'tiles'), title: 'Gallery thumbnail view', onclick: () => { E.view = 'tiles'; store('view', E.view); renderList(); renderToolbar(); } }, 'Gallery')),
     h('button', { class: 'btn ghost icon', 'aria-label': 'Inspection pane', title: 'Show or hide inspection pane', onclick: () => { E.showPreview = !E.showPreview; store('preview', E.showPreview); ui.body.classList.toggle('no-preview', !E.showPreview); renderPreview(); } }, icon('panel', 15)),
   );
 
@@ -789,19 +842,21 @@ function renderPreview() {
   if (!sel.length) {
     const f = E.data?.folder;
     const qvLabel = QUICK_VIEWS.find(([k]) => k === E.quickView)?.[1];
-    const folderTitle = f ? (/^Training\b/i.test(f.name) && f.name.includes('safe to try') ? 'Training Sandbox' : f.name) : (qvLabel || '');
-    ui.preview.appendChild(h('div', { class: 'pv-body' },
-      h('h2', { style: { fontSize: '15px' } }, folderTitle),
-      f ? h('div', { class: 'gov-card' },
-        h('div', { class: 'row wrap', style: { gap: '8px' } },
+    const folderTitle = f ? (/^Training\b/i.test(f.name) && f.name.includes('safe to try') ? 'Training Sandbox' : f.name) : (qvLabel || 'Vault');
+    ui.preview.append(
+      h('div', { class: 'dc-banner' },
+        h('div', { class: 'dc-banner-top' },
+          icon('folder', 16, 'ft-ic ft-asm'),
+          h('span', { class: 'dc-title' }, folderTitle)),
+        f ? h('div', { class: 'dc-banner-meta' },
           govModeEl(f),
-          f.lead_name ? userChip(f.lead_name, 'Lead', false) : h('span', { style: { fontSize: '13.5px' } }, 'No scoped lead')),
-        h('div', { style: { fontSize: '13px', color: 'var(--ag-sec-ink)' } },
-          f.effective_workflow_mode === 'controlled'
-            ? 'Controlled release: requires Subsystem Lead sign-off before Release.'
-            : 'Fast-Track prototyping: engineers can self-release prototypes.')) : null,
-      h('div', { style: { fontSize: '13.5px' } }, `${E.data?.folders.length || 0} folders, ${E.data?.documents.length || 0} files`),
-      h('p', { class: 'muted', style: { margin: 0, fontSize: '13px' } }, 'Select a file to inspect Preview, Data Card, Versions, References, BOM, and Review Pins.')));
+          f.lead_name ? userChip(f.lead_name, 'Lead', true) : null) : null),
+      h('div', { class: 'pv-body' },
+        h('div', { class: 'dc-spec' },
+          h('div', { class: 'dc-lbl' }, 'Folders'),
+          h('div', { class: 'dc-val mono' }, String(E.data?.folders.length || 0)),
+          h('div', { class: 'dc-lbl' }, 'Files'),
+          h('div', { class: 'dc-val mono' }, String(E.data?.documents.length || 0)))));
     return;
   }
   if (sel.length > 1) {
@@ -824,19 +879,164 @@ function renderPreview() {
     return;
   }
   const det = E.details.get(r.id);
+  const canOut = acts(r).checkout?.ok;
+  const mineLock = r.checked_out_by === S.user.id;
+  const nextRev = acts(r).next_revision || 'next';
+  const preflightHost = h('div', { hidden: true });
+
+  const openPreflight = async targetState => {
+    preflightHost.hidden = false;
+    clear(preflightHost);
+    const pnIn = h('input', { class: 'input mono', value: r.part_number || '', placeholder: 'Auto PN' });
+    const matIn = h('input', { class: 'input', value: det?.item?.material || '', placeholder: 'Material (e.g. 6061-T6)' });
+    if (!r.part_number && r.folder_id) {
+      post('/api/numbering/preview', { folder_id: r.folder_id, ext: r.ext || '' })
+        .then(res => { if (res?.part_number && !pnIn.value) pnIn.value = res.part_number; })
+        .catch(() => {});
+    }
+    const applyBtn = h('button', {
+      class: 'btn primary sm',
+      onclick: async () => {
+        try {
+          if (!r.part_number && pnIn.value.trim()) {
+            const alloc = await post('/api/numbering/allocate', {
+              folder_id: r.folder_id,
+              description: r.description || stripPnPrefix(r.filename, r.part_number),
+              ext: r.ext || '',
+            });
+            r.part_number = alloc.part_number || pnIn.value.trim();
+            if (alloc.item?.id && matIn.value.trim()) {
+              await patch(`/api/items/${alloc.item.id}`, { material: matIn.value.trim() });
+            }
+          } else if (det?.item?.id && matIn.value.trim()) {
+            await patch(`/api/items/${det.item.id}`, { material: matIn.value.trim() });
+          }
+          await post(`/api/documents/${r.id}/state`, { to: targetState, comment: 'Pre-flight applied' });
+          toast(`Applied & moved to ${STATE_LABEL[targetState] || targetState}`, 'ok');
+          preflightHost.hidden = true;
+          await refresh();
+        } catch (e) { fail(e); }
+      },
+    }, targetState === 'released' ? 'Apply & Release' : 'Apply & Submit');
+    preflightHost.appendChild(h('div', { class: 'preflight-pop' },
+      h('div', { class: 'preflight-pop-h' },
+        icon('warn', 13),
+        h('span', null, 'Pre-flight: fill required PN / Material'),
+        h('span', { class: 'spacer' }),
+        h('button', { class: 'btn ghost icon', style: { width: '20px', height: '20px', minHeight: '20px' }, onclick: () => { preflightHost.hidden = true; } }, icon('x', 12))),
+      h('div', { class: 'preflight-row' }, pnIn, matIn, applyBtn)));
+  };
+
+  const tryTransition = targetState => {
+    if ((targetState === 'in_review' || targetState === 'released') && (!r.part_number || !det?.item?.material) && can('engineer') && !r.checked_out_by) {
+      openPreflight(targetState);
+      return;
+    }
+    doState([r], targetState);
+  };
+
+  let primaryAction;
+  if (r.kind === 'local' || r.local_status === 'local_only') {
+    primaryAction = h('button', { class: 'btn primary sm', title: 'Upload local file to vault', onclick: () => doPushLocal([r]) }, icon('upload', 13), 'Upload to Vault');
+  } else if (mineLock) {
+    primaryAction = h('button', { class: 'btn primary sm', title: 'Check in new version (Ctrl+I)', onclick: () => doCheckin([r]) }, icon('checkin', 13), `Check In v${(r.version || 0) + 1}`);
+  } else if (canOut) {
+    primaryAction = h('button', {
+      class: 'btn primary sm',
+      title: isBridgeConnected() ? 'Check out & open in native app (Ctrl+O)' : 'Check out file (Ctrl+O)',
+      onclick: async () => {
+        await doCheckout([r]);
+        if (isBridgeConnected()) doOpenInApp(r).catch(() => {});
+      },
+    }, icon('checkout', 13), isBridgeConnected() ? 'Check Out & Open' : 'Check Out');
+  } else if (r.state === 'in_review' && acts(r).release?.ok) {
+    primaryAction = h('button', { class: 'btn primary sm', title: 'Release revision', onclick: () => tryTransition('released') }, icon('release', 13), 'Release');
+  } else if (r.state === 'released' && acts(r).revise?.ok) {
+    primaryAction = h('button', { class: 'btn primary sm', title: 'Keep current rev frozen and open next rev (Ctrl+R)', onclick: () => doRevise([r]) }, icon('revise', 13), `Revise → REV ${nextRev}`);
+  } else {
+    primaryAction = h('button', { class: 'btn sm', title: 'Open in native application', onclick: () => doOpenInApp(r) }, icon('external', 13), 'Open in App');
+  }
+
+  // Interactive 5-Node Lifecycle Rail with Dotted Next-Step Signifier
+  const STAGES = [
+    ['in_work', 'In work'],
+    ['prototyping', 'Prototyping'],
+    ['in_review', 'In review'],
+    ['released', 'Released'],
+    ['obsolete', 'Obsolete'],
+  ];
+  const curIdx = Math.max(0, STAGES.findIndex(([k]) => k === r.state));
+  const fastTrack = r.workflow_mode !== 'controlled';
+  const validNext = new Set();
+  if (!r.checked_out_by && can('engineer')) {
+    if (r.state === 'in_work') {
+      if (fastTrack) validNext.add('prototyping');
+      validNext.add('in_review');
+      if (acts(r).release?.ok) validNext.add('released');
+    } else if (r.state === 'prototyping') {
+      validNext.add('in_review');
+      if (acts(r).release?.ok) validNext.add('released');
+    } else if (r.state === 'in_review') {
+      if (acts(r).release?.ok) validNext.add('released');
+    } else if (r.state === 'released' && acts(r).obsolete?.ok) {
+      validNext.add('obsolete');
+    }
+  }
+  const railNodes = [];
+  STAGES.forEach(([key, label], idx) => {
+    if (idx > 0) railNodes.push(h('span', { class: 'lc-arrow' }, '→'));
+    const isCur = key === r.state;
+    const isDone = idx < curIdx && r.state !== 'obsolete';
+    const isNext = validNext.has(key);
+    if (isNext) {
+      railNodes.push(h('button', {
+        type: 'button',
+        class: 'lc-node next',
+        title: `Transition to ${label}${key === 'released' ? '' : ' (click to proceed)'}`,
+        onclick: () => tryTransition(key),
+      }, label));
+    } else {
+      railNodes.push(h('span', {
+        class: `lc-node ${isCur ? 'current' : isDone ? 'done' : 'locked'}`,
+        title: isCur ? `Current state: ${label}` : isDone ? `Completed: ${label}` : label,
+      }, isDone ? icon('check', 11) : null, label));
+    }
+  });
+  if (r.state === 'released' && acts(r).revise?.ok) {
+    railNodes.push(h('span', { class: 'lc-arrow' }, '·'));
+    railNodes.push(h('button', {
+      type: 'button',
+      class: 'lc-node next',
+      title: `Revise to REV ${nextRev} (Ctrl+R)`,
+      onclick: () => doRevise([r]),
+    }, `↻ REV ${nextRev}`));
+  }
+
+  const idBanner = h('div', { class: 'dc-banner' },
+    h('div', { class: 'dc-banner-top' },
+      cadIcon(r.filename, 16),
+      h('span', { class: 'dc-title', title: r.filename }, stripPnPrefix(r.filename, r.part_number) || r.filename),
+      primaryAction),
+    h('div', { class: 'dc-banner-meta' },
+      r.part_number ? h('span', { class: 'mono', style: { fontWeight: 600, color: 'var(--ink)' } }, r.part_number) : null,
+      revStamp(r.revision),
+      stateChip(r.state),
+      r.version ? h('span', { class: 'mono muted' }, `v${r.version}`) : null),
+    h('div', { class: 'lc-rail', role: 'group', 'aria-label': 'Lifecycle transitions' }, railNodes),
+    preflightHost);
   const tabBar = h('div', { class: 'pv-tabs', role: 'tablist' }, INSPECT_TABS.map(([k, label]) =>
     h('button', { type: 'button', role: 'tab', class: `pv-tab ${E.inspectTab === k ? 'active' : ''}`, 'aria-selected': String(E.inspectTab === k),
       onclick: () => { E.inspectTab = k; store('inspectTab', k); renderPreview(); } }, label)));
-  ui.preview.appendChild(tabBar);
+  ui.preview.append(idBanner, tabBar);
 
   if (E.inspectTab === 'preview') {
     const ecadOpenLabel = r.viewer_kind === 'ecad' ? 'Open ECAD viewer' : 'Open viewer';
     const img = r.preview_kind
-      ? h('div', { class: `pv-img ${r.preview_kind === 'svg' ? 'light' : ''}`, title: 'Open in viewer', onclick: () => openViewer(r) },
+      ? h('div', { class: 'dc-preview', title: 'Open in viewer', onclick: () => openViewer(r) },
         h('img', { src: fileUrl(r.id, 'preview', r.version), alt: `Preview of ${r.filename}` }),
         h('button', { class: 'btn sm open', onclick: e => { e.stopPropagation(); openViewer(r); } }, icon('cube', 14), ecadOpenLabel))
-      : h('div', { class: 'pv-img light' }, h('div', { class: 'muted', style: { textAlign: 'center', padding: '0 20px' } }, icon('file', 36),
-        h('p', { class: 'small' }, det?.meta?.preview_note || 'No preview for this file type.')));
+      : h('div', { class: 'dc-preview' }, h('div', { class: 'muted', style: { textAlign: 'center', padding: '0 20px' } }, icon('file', 32),
+        h('p', { class: 'small', style: { margin: '6px 0 0' } }, det?.meta?.preview_note || 'No preview available')));
     const ecadMeta = det?.meta?.ecad_kind === 'kicad_pcb'
       ? h('div', { class: 'small muted', style: { marginTop: '4px' } },
         `${det.meta.width_mm || '?'} × ${det.meta.height_mm || '?'} mm · ${det.meta.layer_count || 2} layers · ${det.meta.net_count || 0} nets`)
@@ -871,26 +1071,65 @@ function renderPreview() {
   if (E.inspectTab === 'properties') {
     const item = det?.item;
     const lc = det?.local_cache || r.local_cache;
-    body.append(
+    const isFrozen = r.state === 'released' || r.state === 'obsolete';
+    const canEditMeta = !isFrozen && can('engineer') && (r.checked_out_by === S.user.id || S.user.role === 'admin');
+    const canEditMat = !isFrozen && can('engineer') && Boolean(item?.id);
+    const descIn = isFrozen
+      ? h('span', null, r.description || '')
+      : h('input', { class: 'dc-inline', value: r.description || '', disabled: !canEditMeta, placeholder: canEditMeta ? 'Add description' : 'Check out to edit' });
+    const matIn = isFrozen
+      ? h('span', null, item?.material || '')
+      : h('input', { class: 'dc-inline', value: item?.material || '', disabled: !canEditMat, placeholder: item?.id ? 'Add material' : 'Assign PN first' });
+    const saveMetaBtn = (canEditMeta || canEditMat) ? h('button', {
+      class: 'btn sm',
+      onclick: async () => {
+        try {
+          if (canEditMeta && descIn.value.trim() !== (r.description || '')) {
+            await patch(`/api/documents/${r.id}`, { description: descIn.value.trim() });
+            r.description = descIn.value.trim();
+            if (det) det.description = r.description;
+          }
+          if (canEditMat && matIn.value.trim() !== (item.material || '')) {
+            await patch(`/api/items/${item.id}`, { material: matIn.value.trim() });
+            item.material = matIn.value.trim();
+          }
+          toast('Data Card saved', 'ok');
+          refresh(false);
+        } catch (e) { fail(e); }
+      },
+    }, icon('check', 13), 'Save') : null;
+    const relEvent = isFrozen ? (det?.events || []).find(ev => ev.to_state === r.state) : null;
+    const lockStrip = isFrozen ? h('div', { class: `dc-lock-strip ${r.state === 'obsolete' ? 'obs' : ''}` },
+      icon(r.state === 'obsolete' ? 'circleSlash' : 'shieldLock', 14),
+      h('span', null, r.state === 'obsolete'
+        ? `Obsolete · Do not use${relEvent ? ` · ${fmtDate(relEvent.at, false)}` : ''}`
+        : `Frozen for Manufacturing${relEvent ? ` · Released by ${relEvent.by} · ${fmtDate(relEvent.at, false)}` : ''}`),
+      det?.audit_receipt ? auditCell(det.audit_receipt) : null) : null;
+    const specRows = [
+      ['Part number', h('span', { class: 'mono' }, r.part_number || '')],
+      ['Description', descIn],
+      ['Material', matIn],
+      ['Revision', h('span', { class: 'row', style: { gap: '6px' } }, revStamp(r.revision), stateChip(r.state))],
+      ['Workflow', r.workflow_mode === 'controlled' ? 'Controlled' : 'Fast-Track'],
+      ['Version', h('span', { class: 'mono' }, `v${r.version}${lc ? ` (Local: v${lc.local_version})` : ''}`)],
+      ['Owner', r.created_by_name ? userChip(r.created_by_name) : ''],
+      ['Locked by', r.checked_out_by ? lockBadge(r.checked_out_by, r.checked_out_name, r.lock_reason || '') : 'Unlocked'],
+      ['Modified', h('span', { class: 'mono small' }, fmtDate(r.updated_at))],
+      ['File UUID', h('span', { class: 'mono small muted' }, det?.file_uuid || r.file_uuid || '')],
+      item?.item_uuid ? ['Item UUID', h('span', { class: 'mono small muted' }, item.item_uuid)] : null,
+      det?.audit_receipt ? ['Audit Record', auditCell(det.audit_receipt)] : null,
+    ].filter(Boolean);
+    body.append(...[
+      lockStrip,
       item?.standard_part ? h('div', { class: 'banner info small' }, icon('common'), h('div', null, 'Duplicate of standard part ', h('a', { href: `#/item/${item.standard_part.id}` }, item.standard_part.part_number), '.')) : null,
       lc?.stale ? h('div', { class: 'banner err small' }, icon('warn'), h('div', { class: 'row wrap', style: { flex: 1, gap: '6px' } },
         h('span', null, lc.stale_label),
         h('button', { class: 'btn sm', onclick: () => { downloadDoc(r.id, undefined, 'track=1'); setTimeout(() => refresh(), 300); } }, 'Get Latest'))) : null,
-      h('dl', { class: 'props' }, [
-        ['Part number', h('span', { class: 'mono' }, r.part_number || '')],
-        ['Description', r.description || ''],
-        ['Material', item?.material || ''],
-        ['Revision', h('span', null, h('b', null, r.revision), ' ', stateChip(r.state))],
-        ['Workflow mode', r.workflow_mode === 'controlled' ? 'Controlled' : 'Fast-Track'],
-        ['Version', `${r.version}${lc ? ` (Local: v${lc.local_version})` : ''}`],
-        ['Owner', r.created_by_name || ''],
-        ['Locked by', r.checked_out_by ? `${r.checked_out_by === S.user.id ? 'You' : r.checked_out_name}, ${ago(r.checked_out_at)}${r.machine_name ? ` (${r.machine_name})` : ''}${r.lock_reason ? `: ${r.lock_reason}` : ''}` : 'No'],
-        ['File UUID', h('span', { class: 'mono small muted' }, det?.file_uuid || r.file_uuid || '')],
-        item?.item_uuid ? ['Item UUID', h('span', { class: 'mono small muted' }, item.item_uuid)] : null,
-        ['Modified', fmtDate(r.updated_at)],
-      ].filter(Boolean).flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)])),
-      det?.data_card ? renderDataCardForm(r, det.data_card) : null,
-      h('a', { class: 'btn sm', href: `#/doc/${r.id}` }, icon('info', 14), 'Edit on document page'));
+      h('div', { class: 'dc-spec' }, specRows.flatMap(([k, v]) => [h('div', { class: 'dc-lbl' }, k), h('div', { class: 'dc-val' }, v)])),
+      h('div', { class: 'row', style: { gap: '6px' } },
+        [saveMetaBtn, h('a', { class: 'btn sm', href: `#/doc/${r.id}` }, icon('info', 13), 'Full record')].filter(Boolean)),
+      det?.data_card ? renderDataCardForm(r, det.data_card, isFrozen) : null,
+    ].filter(Boolean));
     return;
   }
   if (!det) { body.appendChild(h('p', { class: 'muted small' }, 'Loading…')); return; }
@@ -923,14 +1162,23 @@ function renderPreview() {
       }).catch(() => {});
       return;
     }
+    const REF_LABEL = {
+      ecad_pcb_link: 'Schematic link',
+      sw_ref: 'CAD reference',
+      assembly_child: 'Component',
+      drawing_ref: 'Drawing of',
+      kicad_sheet: 'Sub-sheet',
+      gerber_source: 'PCB source',
+    };
     const renderRefTree = (nodes, childKey) => h('ul', { style: { listStyle: 'none', margin: '0 0 0 12px', padding: 0 } },
       nodes.map(n => {
         const sub = n[childKey] || [];
+        const refLabel = REF_LABEL[n.ref_type] || (n.ref_type || '').replace(/_/g, ' ');
         return h('li', { style: { marginBottom: '4px' } },
           h('div', { class: 'row wrap', style: { gap: '6px' } },
             h('a', { href: `#/doc/${n.document_id}`, class: 'small' }, n.filename),
             n.part_number ? h('span', { class: 'mono small muted' }, n.part_number) : null,
-            h('span', { class: 'chip sm' }, n.ref_type),
+            refLabel ? h('span', { class: 'chip sm' }, refLabel) : null,
             n.configuration_name ? h('span', { class: 'small muted' }, `[${n.configuration_name}]`) : null,
             stateChip(n.state, `Rev ${n.revision}`),
             n.cycle ? h('span', { class: 'small sev-warning' }, '(cycle)') : null),
@@ -946,15 +1194,18 @@ function renderPreview() {
       h('h3', { style: { margin: '12px 0 6px' } }, `Where used: files (${wNodes.length})`),
       wNodes.length ? renderRefTree(wNodes, 'parents') : h('p', { class: 'small muted' }, 'No parent CAD/ECAD files reference this file.'),
       h('h3', { style: { margin: '12px 0 6px' } }, `Used in BOMs (${det.where_used.length})`),
-      det.where_used.length ? det.where_used.map(w => h('div', { class: 'small', style: { marginBottom: '4px' } },
-        h('a', { href: `#/bom/${w.bom_id}` }, w.part_number), ` ${w.description} · qty ${w.qty}`))
+      det.where_used.length
+        ? h('div', null, det.where_used.map(w => h('div', { class: 'small', style: { marginBottom: '4px' } },
+          h('a', { href: `#/bom/${w.bom_id}` }, w.part_number), ` ${w.description} · qty ${w.qty}`)))
         : h('p', { class: 'small muted' }, 'Not used in any parent BOM yet.'));
     return;
   }
   if (E.inspectTab === 'bom') {
     if (!det.bom) {
-      body.append(h('p', { class: 'small muted' }, r.doc_type === 'assembly' ? 'No BOM built for this revision yet.' : 'No BOM linked to this file.'),
-        det.actions?.generate_bom?.ok ? h('button', { class: 'btn sm', onclick: () => openBom(r) }, icon('bom', 14), 'Build BOM from assembly') : null);
+      body.appendChild(h('p', { class: 'small muted' }, r.doc_type === 'assembly' ? 'No BOM built for this revision yet.' : 'No BOM linked to this file.'));
+      if (det.actions?.generate_bom?.ok) {
+        body.appendChild(h('button', { class: 'btn sm', onclick: () => openBom(r) }, icon('bom', 14), 'Build BOM from assembly'));
+      }
       return;
     }
     const cached = E.boms.get(det.bom.id);
@@ -987,12 +1238,25 @@ function renderPreview() {
   }
 }
 
-function renderDataCardForm(doc, dc) {
+function renderDataCardForm(doc, dc, readOnly = false) {
   const props = dc.schema?.properties || {};
   const required = new Set(dc.schema?.required || []);
   const values = dc.values || {};
   const inputs = {};
-  const editable = can('engineer');
+  const editable = !readOnly && can('engineer');
+  if (readOnly) {
+    const rows = Object.entries(props).flatMap(([key, spec]) => {
+      const cur = values[key] ?? spec.default ?? '';
+      const display = spec.type === 'boolean' ? (cur ? 'Yes' : 'No') : String(cur ?? '');
+      return [h('div', { class: 'dc-lbl' }, spec.title || key), h('div', { class: 'dc-val' }, display)];
+    });
+    return h('section', { style: { marginTop: '12px' } },
+      h('div', { class: 'row', style: { marginBottom: '6px' } },
+        h('h3', { style: { margin: 0 } }, dc.title || 'Data Card'),
+        h('span', { class: 'spacer' }),
+        h('span', { class: 'chip' }, dc.category)),
+      h('div', { class: 'dc-spec' }, rows));
+  }
   const fields = Object.entries(props).map(([key, spec]) => {
     const label = (spec.title || key) + (required.has(key) ? ' *' : '');
     const cur = values[key] ?? spec.default ?? '';
@@ -1115,11 +1379,31 @@ async function folderWorkflowDialog(f) {
       h('div', { class: 'field' }, h('label', { for: 'wf-mode' }, 'Release mode'), modeSel),
       h('div', { class: 'field' }, h('label', { for: 'wf-lead' }, 'Subsystem lead'), leadSel)),
     actions: [{ label: 'Cancel' }, { label: 'Save', primary: true, onClick: async () => {
-      try {
+      const wasControlled = f.effective_workflow_mode === 'controlled' || f.workflow_mode === 'controlled';
+      const switchingToFast = wasControlled && modeSel.value === 'fast_track';
+      const applyPatch = async () => {
         await patch(`/api/folders/${f.id}`, { workflow_mode: modeSel.value, lead_user_id: leadSel.value ? Number(leadSel.value) : null });
         toast('Workflow settings saved', 'ok');
         refresh();
-      } catch (ex) { fail(ex); }
+      };
+      if (switchingToFast) {
+        preflightDialog({
+          title: `Downgrade "${f.name}" to Fast-Track`,
+          tier: 'high',
+          keyword: 'FAST-TRACK',
+          danger: true,
+          confirmLabel: 'Switch to Fast-Track',
+          consequences: [
+            `Removes mandatory Subsystem Lead sign-off for releases in "${f.name}"`,
+            'Engineers can self-release prototypes directly without ECO review',
+            'Change is permanently recorded in the Audit Chain',
+          ],
+          rationaleLabel: 'Reason for relaxing governance',
+          onConfirm: applyPatch,
+        });
+        return;
+      }
+      try { await applyPatch(); } catch (ex) { fail(ex); }
     } }],
   });
 }
@@ -1231,21 +1515,34 @@ function checkinDialog(d) {
 async function doUndo(docs) {
   const forced = docs.filter(d => d.checked_out_by && d.checked_out_by !== S.user.id);
   if (forced.length) {
-    const reason = h('input', { class: 'input', id: 'ex-fu-reason', placeholder: 'Reason for force-unlocking' });
     const keep = h('input', { type: 'checkbox', checked: true });
-    dialog({
-      title: forced.length === 1 ? `Force unlock ${forced[0].filename}` : `Force unlock ${docs.length} files`,
-      body: h('div', { class: 'col', style: { gap: '10px' } },
-        h('p', { style: { margin: 0 } }, 'Displaced users will be notified automatically.'),
-        h('div', { class: 'field' }, h('label', { for: 'ex-fu-reason' }, 'Reason'), reason),
-        h('label', { class: 'check' }, keep, "Keep displaced users' unsaved local copies as backups")),
-      actions: [{ label: 'Cancel' }, { label: 'Force unlock', primary: true, onClick: async () => {
+    const owners = [...new Set(forced.map(d => d.checked_out_name || 'teammate'))].join(', ');
+    await preflightDialog({
+      title: forced.length === 1 ? `Force unlock ${forced[0].filename}` : `Force unlock ${forced.length} files`,
+      tier: 'high',
+      keyword: 'FORCE UNLOCK',
+      danger: true,
+      confirmLabel: 'Force unlock',
+      consequences: [
+        `Breaks active check-out lock held by: ${owners}`,
+        'Unchecked-in server changes will be discarded; displaced lock holders are notified automatically',
+        'Action is permanently logged in the Audit Chain',
+      ],
+      extraBody: h('label', { class: 'check' }, keep, "Keep displaced users' unsaved local copies as backups"),
+      rationaleLabel: 'Reason for force-unlocking',
+      onConfirm: async ({ rationale }) => {
+        let lastReceipt = null;
         for (const d of docs) {
-          try { await post(`/api/documents/${d.id}/undo-checkout`, { force: d.checked_out_by !== S.user.id, keep_local_backup: keep.checked, reason: reason.value.trim() }); }
-          catch (e) { fail(e); }
+          const r = await post(`/api/documents/${d.id}/undo-checkout`, {
+            force: d.checked_out_by !== S.user.id,
+            keep_local_backup: keep.checked,
+            reason: rationale,
+          });
+          if (r?.audit_receipt) lastReceipt = r.audit_receipt;
         }
-        refresh();
-      } }],
+        showReceipt(`Force-unlocked ${docs.length} file${docs.length === 1 ? '' : 's'}`, lastReceipt);
+        await refresh();
+      },
     });
     return;
   }
@@ -1256,6 +1553,36 @@ async function doUndo(docs) {
 
 async function doState(docs, to) {
   const labels = { in_review: 'Submit for review', released: 'Release', in_work: 'Send back to In work', obsolete: 'Make obsolete' };
+  const isControlledRelease = to === 'released' && docs.some(d => (d.workflow_mode || E.data?.folder?.effective_workflow_mode) === 'controlled');
+  if (isControlledRelease) {
+    const revSummary = docs.length === 1 ? `REV ${docs[0].revision} (${docs[0].filename})` : `${docs.length} controlled files`;
+    await preflightDialog({
+      title: `Controlled Release: ${docs.length === 1 ? docs[0].filename : `${docs.length} files`}`,
+      tier: 'medium',
+      confirmLabel: 'Release & Freeze',
+      checkboxLabel: 'I verify geometry, BOM, and references for this controlled release',
+      rationaleLabel: 'Release rationale',
+      rationalePlaceholder: 'e.g. Verified clearances, drawing tolerances, and parent assembly references',
+      consequences: [
+        `Freezes ${revSummary} permanently (read-only for manufacturing)`,
+        'Marks any prior released revision as Superseded',
+        'Schedules derived publish artifacts (PDF / DXF / Gerber when configured)',
+        'Notifies subsystem members in the workspace',
+      ],
+      onConfirm: async ({ rationale }) => {
+        let n = 0;
+        let lastReceipt = null;
+        for (const d of docs) {
+          const r = await post(`/api/documents/${d.id}/state`, { to: 'released', comment: rationale });
+          if (r?.audit_receipt) lastReceipt = r.audit_receipt;
+          n++;
+        }
+        showReceipt(`Released ${n} file${n > 1 ? 's' : ''}`, lastReceipt);
+        await refresh();
+      },
+    });
+    return;
+  }
   const comment = h('textarea', { class: 'input', id: 'st-c', placeholder: to === 'in_work' ? 'What needs fixing?' : 'Optional note' });
   const needsAutoPn = to === 'in_review' && docs.length === 1 && !docs[0].part_number;
   const pnWidget = needsAutoPn
@@ -1273,11 +1600,12 @@ async function doState(docs, to) {
     title: labels[to],
     body: [h('p', { style: { margin: 0 } }, docs.length === 1 ? `${docs[0].filename}, revision ${docs[0].revision}` : `${docs.length} files`),
       pnWidget ? h('div', { class: 'field' }, pnWidget.el) : null,
-      to === 'released' ? h('div', { class: 'banner ok small' }, icon('release'), h('div', null, 'Released revisions are locked and become available to production.')) : null,
+      to === 'released' ? h('div', { class: 'banner ok small' }, icon('release'), h('div', null, 'Fast-Track release locks this revision for manufacturing.')) : null,
       to === 'obsolete' ? h('div', { class: 'banner small' }, icon('warn'), h('div', null, 'Obsolete files stay in VEGAKosha for history but are marked "do not use".')) : null,
       h('div', { class: 'field' }, h('label', { for: 'st-c' }, 'Comment'), comment)],
     actions: [{ label: 'Cancel' }, { label: labels[to], primary: true, onClick: async () => {
       let n = 0;
+      let lastReceipt = null;
       if (pnWidget) {
         const val = pnWidget.getValue();
         try {
@@ -1295,8 +1623,14 @@ async function doState(docs, to) {
           }
         } catch (e) { fail(e); return false; }
       }
-      for (const d of docs) { try { await post(`/api/documents/${d.id}/state`, { to, comment: comment.value }); n++; } catch (e) { fail(e); } }
-      if (n) toast(`${labels[to]}: ${n} file${n > 1 ? 's' : ''} done.`, 'ok');
+      for (const d of docs) {
+        try {
+          const r = await post(`/api/documents/${d.id}/state`, { to, comment: comment.value });
+          if (r?.audit_receipt) lastReceipt = r.audit_receipt;
+          n++;
+        } catch (e) { fail(e); }
+      }
+      if (n) showReceipt(`${labels[to]}: ${n} file${n > 1 ? 's' : ''}`, lastReceipt);
       await refresh();
     } }],
   });
@@ -1306,7 +1640,7 @@ async function doRevise(docs) {
   const d = docs[0];
   const nxt = acts(d).next_revision || 'the next revision';
   if (!await confirmDlg('Start a new revision', docs.length === 1
-    ? `Start revision ${nxt} of ${d.filename}? Revision ${d.revision} stays released and unchanged for production. You can then check out ${nxt} and edit it.`
+    ? `Keeps REV ${d.revision} frozen; opens editable REV ${nxt} of ${d.filename}.`
     : `Start new revisions of ${docs.length} released files?`, `Start revision ${docs.length === 1 ? nxt : ''}`)) return;
   for (const x of docs) { try { await post(`/api/documents/${x.id}/revise`); } catch (e) { fail(e); } }
   toast('New revision started. Check it out to make your changes.', 'ok');
@@ -1314,7 +1648,7 @@ async function doRevise(docs) {
 }
 
 async function doDelete(docs) {
-  if (!await confirmDlg('Delete', `Delete ${docs.length === 1 ? docs[0].filename : docs.length + ' files'}? They wait in the recycle bin, where they can be put back. Released files cannot be deleted; make them obsolete instead.`, 'Delete', true)) return;
+  if (!await confirmDlg('Delete', `${docs.length === 1 ? docs[0].filename : docs.length + ' files'} · Moves to Recycle Bin. Restorable anytime.`, 'Delete', true)) return;
   const gone = [];
   for (const d of docs) { try { await del(`/api/documents/${d.id}`); gone.push(d); } catch (e) { fail(e); } }
   E.sel.clear();
@@ -1326,37 +1660,89 @@ async function doDelete(docs) {
   } });
 }
 
-async function rename(d) {
-  const widget = createNamingWidget({
-    folderId: d.folder_id || E.cur,
-    ext: d.ext || '',
-    initialName: d.filename,
-    showPn: false,
-    showLinked: false,
-    excludeDocumentId: d.id,
-    label: 'New file name',
+const ILLEGAL_NAME_RE = /[\\/:*?"<>|]/;
+const BANNED_SUFFIX_RE = /(_v\d+|_final|_new|_copy|^copy of\s)/i;
+
+function showInlineNameBar({ label, initialValue = '', ext = '', placeholder = 'Enter name', isFile = false, onCommit }) {
+  if (!ui) return;
+  const old = ui.body.parentElement.querySelector('.ex-inline-bar');
+  if (old) old.remove();
+  const inp = h('input', {
+    class: 'input ex-inline-inp',
+    type: 'text',
+    value: initialValue,
+    placeholder,
+    'aria-label': label,
   });
-  dialog({
-    title: `Rename ${d.filename}`,
-    body: h('div', { class: 'col', style: { gap: '8px' } },
-      h('p', { class: 'small muted', style: { margin: 0 } }, 'Keep the same extension. The file must be checked out to you.'),
-      widget.el),
-    actions: [
-      { label: 'Cancel' },
-      {
-        label: 'Rename',
-        primary: true,
-        onClick: async () => {
-          const val = widget.getValue();
-          if (!val.filename || val.filename === d.filename) return;
-          if (val.hasBannedWarning) {
-            toast('Omit version/junk suffixes like _v2, _final, or _copy.', 'err');
-            return false;
-          }
-          try { await patch(`/api/documents/${d.id}`, { filename: val.filename }); refresh(); } catch (e) { fail(e); return false; }
-        },
-      },
-    ],
+  const errEl = h('span', { class: 'ex-inline-err', hidden: true });
+  const okBtn = h('button', { type: 'button', class: 'btn primary sm' }, 'Save');
+  const cancelBtn = h('button', { type: 'button', class: 'btn sm ghost' }, 'Cancel');
+  const bar = h('div', { class: 'ex-inline-bar', role: 'region', 'aria-label': label },
+    h('span', { class: 'ex-inline-lbl' }, label),
+    inp,
+    errEl,
+    okBtn,
+    cancelBtn,
+    h('span', { class: 'muted small' }, 'Enter to save · Esc to cancel'));
+
+  const validate = () => {
+    const v = inp.value.trim();
+    let msg = '';
+    if (!v) msg = 'Name is required.';
+    else if (ILLEGAL_NAME_RE.test(v)) msg = 'Avoid / \\ : * ? " < > |';
+    else if (isFile && BANNED_SUFFIX_RE.test(v.replace(/\.[^.]+$/, ''))) msg = 'Omit version/junk suffixes (_v2, _final, _copy).';
+    errEl.hidden = !msg;
+    errEl.textContent = msg;
+    okBtn.disabled = Boolean(msg);
+    okBtn.title = msg;
+    return !msg;
+  };
+  const close = () => { bar.remove(); ui?.list?.focus({ preventScroll: true }); };
+  const commit = async () => {
+    if (!validate()) return;
+    let next = inp.value.trim();
+    if (isFile && ext && !next.toLowerCase().endsWith(`.${ext.toLowerCase()}`)) {
+      next = `${next}.${ext}`;
+    }
+    okBtn.disabled = true;
+    try {
+      await onCommit(next);
+      close();
+    } catch (e) {
+      fail(e);
+      validate();
+    }
+  };
+  inp.addEventListener('input', validate);
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); commit(); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); }
+  });
+  okBtn.addEventListener('click', commit);
+  cancelBtn.addEventListener('click', close);
+
+  ui.body.parentElement.insertBefore(bar, ui.body);
+  validate();
+  inp.focus();
+  if (isFile && ext && initialValue.toLowerCase().endsWith(`.${ext.toLowerCase()}`)) {
+    inp.setSelectionRange(0, initialValue.length - ext.length - 1);
+  } else {
+    inp.select();
+  }
+}
+
+async function rename(d) {
+  showInlineNameBar({
+    label: `Rename ${d.filename}`,
+    initialValue: d.filename,
+    ext: d.ext || '',
+    isFile: true,
+    onCommit: async newName => {
+      if (newName === d.filename) return;
+      await patch(`/api/documents/${d.id}`, { filename: newName });
+      toast(`Renamed to ${newName}`, 'ok');
+      await refresh();
+    },
   });
 }
 
@@ -1370,14 +1756,31 @@ async function moveDocs(ids, folderId) {
 }
 
 async function newFolder(parent = E.cur) {
-  const name = await prompt('New folder', 'Folder name', '', 'Create');
-  if (!name) return;
-  try { await post('/api/folders', { parent_id: parent, name }); E.expanded.add(parent); store('expanded', [...E.expanded]); refresh(); } catch (e) { fail(e); }
+  if (!Number.isInteger(parent)) parent = E.cur;
+  showInlineNameBar({
+    label: 'New folder',
+    placeholder: 'Folder name',
+    onCommit: async name => {
+      await post('/api/folders', { parent_id: parent, name });
+      E.expanded.add(parent);
+      store('expanded', [...E.expanded]);
+      toast(`Created folder ${name}`, 'ok');
+      await refresh();
+    },
+  });
 }
 async function renameFolder(f) {
-  const name = await prompt('Rename folder', 'Folder name', f.name, 'Rename');
-  if (!name || name === f.name) return;
-  try { await patch(`/api/folders/${f.id}`, { name }); refresh(); } catch (e) { fail(e); }
+  showInlineNameBar({
+    label: `Rename folder`,
+    initialValue: f.name,
+    placeholder: 'Folder name',
+    onCommit: async name => {
+      if (name === f.name) return;
+      await patch(`/api/folders/${f.id}`, { name });
+      toast(`Renamed folder to ${name}`, 'ok');
+      await refresh();
+    },
+  });
 }
 async function deleteFolder(f) {
   if (!await confirmDlg('Delete folder', `Delete the folder "${f.name}" and everything in it? Its files wait in the recycle bin and can be put back with their folders. A folder with released files cannot be deleted.`, 'Delete', true)) return;
@@ -1452,42 +1855,52 @@ function uploadDialog(files, folderId) {
       h('label', { class: 'check' }, keep, 'Keep checked out to me after adding'),
       bar, status],
     actions: [{ label: 'Cancel' }, { label: 'Add to VEGAKosha', primary: true, onClick: async () => {
-      bar.hidden = false;
       const totalBytes = entries.reduce((a, e) => a + e.file.size, 0) || 1;
+      const prog = openProgressModal({
+        title: `Uploading ${entries.length} file${entries.length === 1 ? '' : 's'}`,
+        steps: ['Validate upload batch', 'Transfer file bytes', 'Refresh folder view'],
+      });
+      prog.setStep(0, 'done', `${entries.length} file${entries.length === 1 ? '' : 's'}`);
+      prog.setStep(1, 'active');
       let sent = 0;
       const added = [];
       const errors = [];
-      // big files one by one in resumable pieces, the rest in batches so large drops survive and show progress
-      for (const e of entries.filter(x => x.file.size >= RESUMABLE_FROM)) {
-        status.textContent = `Uploading ${e.file.name}…`;
-        try {
+      try {
+        for (const e of entries.filter(x => x.file.size >= RESUMABLE_FROM)) {
           added.push(await resumableUpload(e.file, { folder_id: folderId, path: e.dir || '', comment: comment.value, keep_checked_out: keep.checked },
-            p => { bar.firstChild.style.width = `${Math.round(100 * (sent + p * e.file.size) / totalBytes)}%`; }));
-        } catch (err) { errors.push({ filename: e.file.name, error: err.message }); }
-        sent += e.file.size;
+            p => { prog.setProgress(sent + p * e.file.size, totalBytes, `Uploading ${e.file.name}`); }));
+          sent += e.file.size;
+        }
+        const small = entries.filter(x => x.file.size < RESUMABLE_FROM);
+        for (let i = 0; i < small.length;) {
+          const batch = [];
+          let bytes = 0;
+          while (i < small.length && batch.length < 25 && (bytes < 64e6 || !batch.length)) { batch.push(small[i]); bytes += small[i].file.size; i++; }
+          const fd = new FormData();
+          fd.append('folder_id', folderId);
+          fd.append('comment', comment.value);
+          fd.append('keep_checked_out', keep.checked ? '1' : '0');
+          fd.append('paths', JSON.stringify(batch.map(e => e.dir)));
+          for (const e of batch) fd.append('file', e.file);
+          const r = await upload('/api/documents/upload', fd, p => {
+            prog.setProgress(sent + p * bytes, totalBytes, `Uploading ${i} of ${small.length}`);
+          });
+          sent += bytes;
+          added.push(...r.documents);
+          errors.push(...r.errors);
+        }
+        prog.setStep(1, errors.length ? 'err' : 'done', `${added.length} uploaded`);
+        prog.setStep(2, 'active');
+        if (folderId !== E.cur) go(folderId); else await refresh();
+        if (added.length === 1 && folderId === E.cur && !withDirs) { E.sel = new Set([`d:${added[0].id}`]); E.focus = `d:${added[0].id}`; renderSelection(); }
+        prog.setStep(2, 'done', 'Synced');
+        if (errors.length) prog.fail(`${added.length} uploaded, ${errors.length} failed.`);
+        else prog.finish(`Added ${added.length} file${added.length > 1 ? 's' : ''}${dirs.size ? ` in ${dirs.size} folders` : ''}.`);
+        for (const er of errors.slice(0, 5)) toast(`${er.filename}: ${er.error}`, 'err');
+      } catch (err) {
+        prog.setStep(1, 'err', err.message);
+        prog.fail(err.message);
       }
-      const small = entries.filter(x => x.file.size < RESUMABLE_FROM);
-      for (let i = 0; i < small.length;) {
-        const batch = [];
-        let bytes = 0;
-        while (i < small.length && batch.length < 25 && (bytes < 64e6 || !batch.length)) { batch.push(small[i]); bytes += small[i].file.size; i++; }
-        const fd = new FormData();
-        fd.append('folder_id', folderId);
-        fd.append('comment', comment.value);
-        fd.append('keep_checked_out', keep.checked ? '1' : '0');
-        fd.append('paths', JSON.stringify(batch.map(e => e.dir)));
-        for (const e of batch) fd.append('file', e.file);
-        status.textContent = `Uploading ${i} of ${small.length}…`;
-        const r = await upload('/api/documents/upload', fd, p => { bar.firstChild.style.width = `${Math.round(100 * (sent + p * bytes) / totalBytes)}%`; });
-        sent += bytes;
-        added.push(...r.documents);
-        errors.push(...r.errors);
-      }
-      if (added.length) toast(`Added ${added.length} file${added.length > 1 ? 's' : ''}${dirs.size ? ` in ${dirs.size} folders` : ''}.`, 'ok');
-      for (const er of errors.slice(0, 5)) toast(`${er.filename}: ${er.error}`, 'err');
-      if (errors.length > 5) toast(`${errors.length - 5} more files could not be added.`, 'err');
-      if (folderId !== E.cur) go(folderId); else await refresh();
-      if (added.length === 1 && folderId === E.cur && !withDirs) { E.sel = new Set([`d:${added[0].id}`]); E.focus = `d:${added[0].id}`; renderSelection(); }
     } }],
   });
 }
@@ -1544,13 +1957,22 @@ function copyTreeDialog({ source_folder_id = null, root_document_id = null, labe
         h('div', { class: 'field' }, h('label', { for: 'ct-suffix' }, 'Filename / PN suffix'), suffixInp)),
       h('label', { class: 'check' }, incDrw, 'Include referencing CAD drawings')),
     actions: [{ label: 'Cancel' }, { label: 'Copy tree', primary: true, onClick: async () => {
+      const prog = openProgressModal({
+        title: `Copy tree: ${label || 'Selection'}`,
+        steps: ['Clone folder structure', 'Remap file_references', 'Generate Desktop manifest'],
+      });
+      prog.setStep(0, 'active');
+      prog.setIndeterminate('Cloning tree on server...');
       try {
         const res = await post('/api/folders/copy-tree', {
           source_folder_id, root_document_id, target_folder_id: Number(targetSel.value),
           new_folder_name: newFolderInp.value.trim(), prefix: prefixInp.value.trim(),
           suffix: suffixInp.value.trim(), include_drawings: incDrw.checked,
         });
-        toast(`Copied ${res.created.length} file(s) into ${res.folder.path}.`, 'ok');
+        prog.setStep(0, 'done', `${res.created.length} file(s)`);
+        prog.setStep(1, 'done', 'References remapped');
+        prog.setStep(2, 'done', 'remapping_manifest.json ready');
+        prog.finish(`Copied ${res.created.length} file(s) into ${res.folder.path}.`);
         const blob = new Blob([JSON.stringify(res.remapping_manifest, null, 2)], { type: 'application/json' });
         const url = URL.createObjectURL(blob);
         dialog({
@@ -1560,7 +1982,10 @@ function copyTreeDialog({ source_folder_id = null, root_document_id = null, labe
             h('a', { class: 'btn sm', href: url, download: 'remapping_manifest.json' }, icon('download', 14), 'Download remapping_manifest.json')),
           actions: [{ label: 'Open folder', primary: true, onClick: () => { URL.revokeObjectURL(url); go(res.folder.id); } }],
         });
-      } catch (e) { fail(e); }
+      } catch (e) {
+        prog.setStep(0, 'err', e.message);
+        prog.fail(e.message);
+      }
     } }],
   });
 }
@@ -1674,27 +2099,42 @@ async function doPushLocal(items) {
       if (!ok) return;
     }
     const byName = new Map(items.map(it => [it.filename.toLowerCase(), it]));
+    const prog = openProgressModal({
+      title: `Push ${ordered.length} local file${ordered.length === 1 ? '' : 's'}`,
+      steps: ['Resolve dependency order', 'Upload files to vault', 'Sync local state'],
+    });
+    prog.setStep(0, 'done', `${ordered.length} ordered`);
+    prog.setStep(1, 'active');
     let pushed = 0;
-    for (const step of ordered) {
-      const it = byName.get((step.filename || '').toLowerCase());
-      if (!it) continue;
-      const fileObj = await readLocalFile(it.relative_path || docRelPath(it), it.filename);
-      const fd = new FormData();
-      fd.append('file', fileObj);
-      if (it.kind === 'doc') {
-        fd.append('comment', 'Pushed from C:\\Kosha\\');
-        const res = await upload(`/api/documents/${it.id}/checkin`, fd);
-        await markSynced(it.relative_path || docRelPath(it), it.id, res.document?.version || (it.version + 1), false);
-      } else {
-        fd.append('folder_id', String(E.cur));
-        const res = await upload('/api/documents/upload', fd);
-        const created = (res.documents && res.documents[0]) || res.document;
-        await markSynced(it.relative_path, created?.id || 0, created?.version || 1, false);
+    try {
+      for (const step of ordered) {
+        const it = byName.get((step.filename || '').toLowerCase());
+        if (!it) continue;
+        const fileObj = await readLocalFile(it.relative_path || docRelPath(it), it.filename);
+        const fd = new FormData();
+        fd.append('file', fileObj);
+        if (it.kind === 'doc') {
+          fd.append('comment', 'Pushed from C:\\Kosha\\');
+          const res = await upload(`/api/documents/${it.id}/checkin`, fd, p => prog.setProgress(pushed + p, ordered.length, `Pushing ${it.filename}`));
+          await markSynced(it.relative_path || docRelPath(it), it.id, res.document?.version || (it.version + 1), false);
+        } else {
+          fd.append('folder_id', String(E.cur));
+          const res = await upload('/api/documents/upload', fd, p => prog.setProgress(pushed + p, ordered.length, `Uploading ${it.filename}`));
+          const created = (res.documents && res.documents[0]) || res.document;
+          await markSynced(it.relative_path, created?.id || 0, created?.version || 1, false);
+        }
+        pushed++;
+        prog.setProgress(pushed, ordered.length, `Uploaded ${pushed} of ${ordered.length}`);
       }
-      pushed++;
+      prog.setStep(1, 'done', `${pushed} file${pushed === 1 ? '' : 's'}`);
+      prog.setStep(2, 'active');
+      await refresh();
+      prog.setStep(2, 'done', 'Synced');
+      prog.finish(`Uploaded ${pushed} file${pushed === 1 ? '' : 's'} in dependency order.`);
+    } catch (err) {
+      prog.setStep(1, 'err', err.message);
+      prog.fail(err.message);
     }
-    toast(`Uploaded ${pushed} file${pushed === 1 ? '' : 's'} in dependency order.`, 'ok');
-    await refresh();
   } catch (err) { fail(err); }
 }
 

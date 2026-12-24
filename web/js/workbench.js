@@ -196,7 +196,8 @@ export function openPalette() {
     for (const v of S.wb.views) if (hit(v.name)) out.push({ group: 'Saved views', label: v.name, icon: 'list', hash: v.hash, remove: () => deleteView(v) });
     for (const p of S.wb.prefs.pins || []) if (hit(p.title)) out.push({ group: 'Pinned', label: p.title, icon: 'pin', hash: p.hash });
     for (const r of (store(recentKey()) || []).slice(0, t ? RECENT_MAX : 6)) if (hit(r.title)) out.push({ group: 'Recent', label: r.title, icon: 'refresh', hash: r.hash });
-    for (const [label, ic, hash] of screens) if (hit(label)) out.push({ group: 'Screens', label, icon: ic, hash });
+    const recentHashes = new Set(out.filter(x => x.group === 'Recent').map(x => x.hash));
+    for (const [label, ic, hash] of screens) if (hit(label) && !recentHashes.has(hash)) out.push({ group: 'Screens', label, icon: ic, hash });
     return out;
   };
 
@@ -242,24 +243,16 @@ export function openPalette() {
 // --------------------------------------------------------- accent and text size --
 
 export function lookSection() {
-  const p = (S.wb && S.wb.prefs) || { accent: 'blue', text_size: 100 };
+  const p = (S.wb && S.wb.prefs) || { text_size: 100 };
   const save = async (changes, undo) => {
     try { await savePrefs(changes); } catch (e) { fail(e); applyPrefs(undo); }
   };
-  const accents = ACCENTS.map(([key, label]) => {
-    const input = h('input', { type: 'radio', name: 'accent', value: key, checked: key === (p.accent || 'blue') });
-    input.addEventListener('change', () => { if (input.checked) save({ accent: key }, p); });
-    return h('label', { class: 'check' }, input, label);
-  });
   const sizes = TEXT_SIZES.map(([size, label]) => {
     const input = h('input', { type: 'radio', name: 'text-size', value: String(size), checked: size === (p.text_size || 100) });
     input.addEventListener('change', () => { if (input.checked) save({ text_size: size }, p); });
     return h('label', { class: 'check' }, input, label);
   });
   return h('div', { class: 'col', style: { gap: '12px' } },
-    h('div', null, h('h3', { style: { margin: '0 0 6px' } }, 'Accent colour'),
-      h('div', { class: 'row', role: 'radiogroup', 'aria-label': 'Accent colour', style: { flexWrap: 'wrap', gap: '14px' } }, accents),
-      h('small', { class: 'muted' }, 'Buttons, tabs and selections. High contrast keeps its own colours.')),
     h('div', null, h('h3', { style: { margin: '0 0 6px' } }, 'Text size'),
       h('div', { class: 'row', role: 'radiogroup', 'aria-label': 'Text size', style: { flexWrap: 'wrap', gap: '14px' } }, sizes)));
 }

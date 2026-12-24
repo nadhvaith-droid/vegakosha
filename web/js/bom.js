@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Engineering BOMs: list, indented editor, validation, import, compare.
-import { S, h, mount, clear, icon, get, post, put, patch, toast, fail, dialog, confirmDlg, contextMenu, stateChip, revStamp, ago, upload, can, debounce, drafts, draftBanner } from './core.js';
+import { S, h, mount, clear, icon, get, post, put, patch, toast, fail, dialog, confirmDlg, contextMenu, stateChip, revStamp, ago, upload, can, debounce, drafts, draftBanner, makeSplitter } from './core.js';
 import { bomDeviations, lineDeviationChips, mountRecordPanels } from './deviations.js';
 import { favButton } from './workbench.js';
 import { mountGrid, isoDate } from './grid.js';
+import { downloadWithProgress } from './progress.js';
 
 const changed = () => window.dispatchEvent(new Event('kosha:changed'));
 
@@ -15,11 +16,14 @@ export async function renderBoms(container, _m, _p, { setTitle }) {
   let masterGrid = null;
   let detailGrid = null;
 
-  const q = h('input', { class: 'input', type: 'search', placeholder: 'Filter by part number or description...', 'aria-label': 'Filter BOMs', style: { width: '240px', height: '28px', minHeight: '28px' } });
+  const q = h('input', { class: 'input', type: 'search', placeholder: 'Filter part number or description...', 'aria-label': 'Filter BOMs', style: { width: '280px', height: '28px', minHeight: '28px' } });
   const tabs = h('div', { class: 'md-tabs', role: 'group', 'aria-label': 'BOM state' });
   const masterHost = h('div', { class: 'md-master' });
   const detail = h('aside', { class: 'md-detail', hidden: true, 'aria-label': 'BOM inspector' });
-  const body = h('div', { class: 'md-body' }, masterHost, detail);
+  const body = h('div', { class: 'md-body' });
+  const defaultDetailW = Math.max(440, Math.min(1100, Math.round((container.clientWidth || 1280) * 0.56)));
+  const sep = makeSplitter({ key: 'bom-detail', cssVar: '--md-detail-w', container: body, defaultPx: defaultDetailW, min: 440, max: 1100, invert: true });
+  body.append(masterHost, sep, detail);
 
   const closeDetail = () => {
     selectedId = null;
@@ -65,41 +69,51 @@ export async function renderBoms(container, _m, _p, { setTitle }) {
 
       const linesHost = h('div', { class: 'md-detail-grid' });
       mount(detail,
-        h('div', { class: 'md-detail-h' },
-          h('span', { class: 'id-stamp' }, d.bom.part_number),
-          revStamp(d.bom.revision),
-          stateChip(d.bom.state === 'released' ? 'released' : 'draft', d.bom.state === 'released' ? 'Released' : 'Draft'),
-          h('span', { class: 'spacer' }),
-          exportBtn,
-          h('a', { class: 'btn sm', href: `#/bom/${b.id}`, title: 'Open full-screen BOM editor' }, icon('external', 13), 'Open editor'),
-          h('button', { class: 'btn ghost icon', 'aria-label': 'Close inspector', onclick: closeDetail }, icon('x', 15))),
+        h('div', { class: 'dc-banner' },
+          h('div', { class: 'dc-banner-top' },
+            icon('bom', 16, 'ft-ic ft-asm'),
+            h('span', { class: 'dc-title' }, d.bom.description || d.bom.part_number),
+            exportBtn,
+            h('a', { class: 'btn primary sm', href: `#/bom/${b.id}`, title: 'Open full-screen BOM editor' }, icon('external', 13), 'Edit'),
+            h('button', { class: 'btn ghost icon', 'aria-label': 'Close inspector', onclick: closeDetail }, icon('x', 15))),
+          h('div', { class: 'dc-banner-meta' },
+            h('span', { class: 'mono', style: { fontWeight: 600, color: 'var(--ink)' } }, d.bom.part_number),
+            revStamp(d.bom.revision),
+            stateChip(d.bom.state === 'released' ? 'released' : 'draft', d.bom.state === 'released' ? 'Released' : 'Draft'))),
         h('div', { class: 'md-detail-b' },
-          h('div', { class: 'row wrap', style: { gap: '8px' } },
-            h('span', { class: 'small muted' }, `${rows.length} line${rows.length === 1 ? '' : 's'} · Source: ${sourceLabel(d.bom.source)}`),
-            totalCost > 0 ? h('span', { class: 'small mono', style: { marginLeft: 'auto', fontWeight: 600 } }, `Est. $${totalCost.toFixed(2)}`) : null),
+          h('div', { class: 'dc-spec' },
+            h('div', { class: 'dc-lbl' }, 'Lines'),
+            h('div', { class: 'dc-val mono' }, String(rows.length)),
+            h('div', { class: 'dc-lbl' }, 'Source'),
+            h('div', { class: 'dc-val' }, sourceLabel(d.bom.source)),
+            h('div', { class: 'dc-lbl' }, 'Est. cost'),
+            h('div', { class: 'dc-val mono' }, totalCost > 0 ? `$${totalCost.toFixed(2)}` : '')),
           linesHost));
 
       detailGrid = mountGrid(linesHost, {
         rowData: rows,
+        autoSize: false,
         emptyText: 'No BOM lines yet. Open the editor to add parts.',
         columnDefs: [
           {
             headerName: 'Part Number',
             field: 'part_number',
-            width: 145,
+            width: 122,
+            minWidth: 116,
             cellClass: 'ag-cell-mono',
             valueGetter: p => p.data?.part_number || p.data?.mpn || '',
-            cellStyle: p => ({ paddingLeft: `${10 + (p.data?.depth || 0) * 14}px` }),
+            cellStyle: p => ({ paddingLeft: `${8 + (p.data?.depth || 0) * 12}px` }),
           },
-          { headerName: 'Description', field: 'description', flex: 1, minWidth: 140, valueGetter: p => p.data?.description || p.data?.value || '' },
-          { headerName: 'Make/Buy', field: 'make_or_buy', width: 96, valueFormatter: p => p.value || '' },
+          { headerName: 'Description', field: 'description', flex: 1.6, minWidth: 185, valueGetter: p => p.data?.description || p.data?.value || '' },
+          { headerName: 'Make/Buy', field: 'make_or_buy', width: 84, minWidth: 78, valueFormatter: p => { const v = String(p.value || p.data?.make_buy || '').trim(); return v ? v.charAt(0).toUpperCase() + v.slice(1) : ''; } },
           {
             headerName: 'Vendor / Status',
-            width: 130,
+            width: 116,
+            minWidth: 100,
             valueGetter: p => [p.data?.vendor_name, p.data?.order_status && p.data.order_status !== 'Not Ordered' ? p.data.order_status : ''].filter(Boolean).join(' · '),
           },
-          { headerName: 'Qty', field: 'quantity', width: 64, cellClass: 'ag-cell-num', valueFormatter: p => (p.value ?? 1) },
-          { headerName: 'Unit', field: 'unit_price', width: 76, cellClass: 'ag-cell-num', valueFormatter: p => (p.value ? Number(p.value).toFixed(2) : '') },
+          { headerName: 'Qty', field: 'quantity', width: 54, minWidth: 48, headerClass: 'ag-right-aligned-header', cellClass: 'ag-cell-num', valueFormatter: p => (p.value ?? p.data?.qty ?? 1) },
+          { headerName: 'Unit $', field: 'unit_price', width: 72, minWidth: 68, headerClass: 'ag-right-aligned-header', cellClass: 'ag-cell-num', valueFormatter: p => (p.value != null && p.value !== '' ? `$${Number(p.value).toFixed(2)}` : '') },
         ],
       });
     } catch (e) { fail(e); }
@@ -125,21 +139,23 @@ export async function renderBoms(container, _m, _p, { setTitle }) {
 
   masterGrid = mountGrid(masterHost, {
     rowData: filtered(),
+    autoSize: false,
     emptyText: 'No BOMs match this filter.',
     getRowId: p => String(p.data.id),
     columnDefs: [
-      { headerName: 'Assembly', field: 'part_number', width: 140, cellClass: 'ag-cell-mono' },
-      { headerName: 'Description', field: 'description', flex: 2, minWidth: 180, cellClass: 'ag-cell-primary' },
-      { headerName: 'Rev', field: 'revision', width: 82, cellRenderer: p => revStamp(p.value) },
+      { headerName: 'Assembly', field: 'part_number', width: 124, minWidth: 114, cellClass: 'ag-cell-mono' },
+      { headerName: 'Description', field: 'description', flex: 1, minWidth: 150, cellClass: 'ag-cell-primary' },
+      { headerName: 'Rev', field: 'revision', width: 68, minWidth: 64, cellRenderer: p => revStamp(p.value) },
       {
         headerName: 'State',
         field: 'state',
-        width: 120,
+        width: 106,
+        minWidth: 100,
         cellRenderer: p => stateChip(p.value === 'released' ? 'released' : 'draft', p.value === 'released' ? 'Released' : 'Draft'),
       },
-      { headerName: 'Lines', field: 'lines', width: 76, cellClass: 'ag-cell-num' },
-      { headerName: 'Source', field: 'source', width: 140, cellClass: 'ag-cell-sec', valueFormatter: p => sourceLabel(p.value) },
-      { headerName: 'Updated', field: 'updated_at', width: 118, minWidth: 115, cellClass: 'ag-cell-sec', valueFormatter: p => isoDate(p.value) },
+      { headerName: 'Lines', field: 'lines', width: 62, minWidth: 58, headerClass: 'ag-right-aligned-header', cellClass: 'ag-cell-num' },
+      { headerName: 'Source', field: 'source', width: 124, minWidth: 110, cellClass: 'ag-cell-sec', valueFormatter: p => sourceLabel(p.value) },
+      { headerName: 'Updated', field: 'updated_at', width: 104, minWidth: 100, cellClass: 'ag-cell-sec', valueFormatter: p => isoDate(p.value) },
     ],
     onRowClicked: ev => { if (ev.data) openDetail(ev.data); },
     onRowDoubleClicked: ev => { if (ev.data) location.hash = `#/bom/${ev.data.id}`; },
@@ -158,14 +174,25 @@ function packAndGo(b) {
     h('p', { style: { marginTop: 0 } }, 'Every file of every part in this BOM, in one ZIP with a transmittal list of revisions and fingerprints. To send it outside the company with a record, use Send to vendor on the released files instead.'),
     h('label', { class: 'check' }, released, 'Released files only')],
   actions: [{ label: 'Cancel' }, { label: 'Download ZIP', primary: true, onClick: () => {
-    const a = h('a', { href: `/api/boms/${b.id}/pack-and-go?${released.checked ? 'released=1&' : ''}access_token=${encodeURIComponent(S.token)}`, download: '' });
-    document.body.appendChild(a); a.click(); a.remove();
+    downloadWithProgress({
+      title: `Pack & Go: ${b.part_number} Rev ${b.revision}`,
+      url: `/api/boms/${b.id}/pack-and-go?${released.checked ? 'released=1&' : ''}access_token=${encodeURIComponent(S.token)}`,
+      filename: `${b.part_number}_Rev${b.revision}_PackAndGo.zip`,
+      steps: ['Collect referenced files & transmittal list', 'Stream ZIP archive bytes', 'Save ZIP to disk'],
+    });
   } }] });
 }
 
 const sourceLabel = s => ({ solidworks: 'SolidWorks add-in', kicad: 'KiCad schematic', file_references: 'Assembly file', import: 'Imported table', manual: 'Manual' })[s] || s;
 const PROCESSES = ['COTS', 'CNC', 'Waterjet/Laser', '3D Print', 'Sheet Metal', 'Composite', 'PCB Fab', 'PCBA'];
 const ORDER_STATUSES = ['Not Ordered', 'Requested', 'Ordered', 'Shipped', 'Received'];
+const HARDWARE_STATUSES = [
+  ['unset', 'Unset'],
+  ['on_hand', 'On hand'],
+  ['missing_unaccounted', 'Missing / unaccounted'],
+  ['remake_needed', 'Remake needed'],
+  ['to_order', 'To order'],
+];
 
 export function itemPicker(onPick, placeholder = 'Type a part number or description') {
   const inp = h('input', { class: 'input', placeholder, 'aria-label': 'Find part', autocomplete: 'off' });
@@ -184,8 +211,8 @@ export function itemPicker(onPick, placeholder = 'Type a part number or descript
 function newBomDialog() {
   let picked = null;
   const label = h('div', { class: 'small' }, 'Pick the assembly this BOM belongs to.');
-  const pn = h('input', { class: 'input mono', placeholder: 'e.g. MX-200-000', id: 'nb-pn' });
-  const ds = h('input', { class: 'input', placeholder: 'e.g. ROTOR ASSEMBLY', id: 'nb-ds' });
+  const pn = h('input', { class: 'input mono', placeholder: 'e.g. ASM-200-000', id: 'nb-pn' });
+  const ds = h('input', { class: 'input', placeholder: 'e.g. MAIN ASSEMBLY', id: 'nb-ds' });
   dialog({ title: 'New BOM', body: [label, itemPicker(it => { picked = it; label.textContent = `Selected: ${it.part_number} ${it.description}`; }),
     h('div', { class: 'muted small' }, 'Or make a new assembly part number:'),
     h('div', { class: 'form-grid' }, h('div', { class: 'field' }, h('label', { for: 'nb-pn' }, 'Part number'), pn), h('div', { class: 'field' }, h('label', { for: 'nb-ds' }, 'Description'), ds))],
@@ -198,7 +225,7 @@ function newBomDialog() {
 }
 
 export async function renderBom(container, [id], _p, { setTitle }) {
-  let data, edits = null, view = 'indented';
+  let data, edits = null, view = 'indented', showHwAudit = false;
   const draftKey = `bom.${id}`;            // unsaved line edits, kept in this browser until saved or discarded
   const collapsed = new Set();
   const load = async () => { data = await get(`/api/boms/${id}`); data.devs = await bomDeviations(id); edits = null; setTitle(`BOM ${data.bom.part_number}`); draw(); };
@@ -237,7 +264,11 @@ export async function renderBom(container, [id], _p, { setTitle }) {
     const tableWrap = h('div', { class: 'panel', style: { overflow: 'auto', flex: '1 1 640px', minWidth: 0 } });
     const viewSeg = h('div', { class: 'seg' }, [['indented', 'Indented'], ['flat', 'This level']].map(([k, l]) =>
       h('button', { 'aria-pressed': String(view === k), onclick: () => { view = k; draw(); } }, l)));
-    const toolbar = h('div', { class: 'panel-h' }, viewSeg, h('span', { class: 'muted small' }, `${data.lines.length} lines on this level · ${data.tree.length} rows in total`), h('span', { class: 'spacer' }),
+    const toolbar = h('div', { class: 'panel-h' }, viewSeg, h('span', { class: 'muted small' }, `${data.lines.length} lines on this level · ${data.tree.length} rows in total`),
+      h('label', { class: 'check small', style: { marginLeft: '10px' }, title: 'Optional legacy overhaul audit tag (no stock/warehouse tracking)' },
+        h('input', { type: 'checkbox', checked: showHwAudit, onchange: e => { showHwAudit = e.target.checked; draw(); } }),
+        'Hardware Audit'),
+      h('span', { class: 'spacer' }),
       eng ? h('button', { class: 'btn sm', onclick: () => addLineDlg(lines) }, icon('plus', 14), 'Add part') : null,
       eng ? h('button', { class: 'btn sm', onclick: () => quickCotsDlg() }, icon('plus', 14), 'Quick-Add COTS') : null,
       edits ? h('button', { class: 'btn sm', onclick: () => { edits = null; drafts.clear(draftKey); draw(); } }, 'Discard changes') : null,
@@ -252,7 +283,7 @@ export async function renderBom(container, [id], _p, { setTitle }) {
       '', 'Find', 'Part number', 'Description', 'Qty', view === 'indented' ? 'Total' : null,
       hasEcad ? 'RefDes' : null, hasEcad ? 'Value' : null, hasEcad ? 'Footprint' : null, hasEcad ? 'MPN' : null,
       hasCfg ? 'Config' : null,
-      'Unit', 'Material', 'Make/Process', 'Vendor / SKU', 'Unit $', 'Status', 'Budget', 'Rev', 'State', '',
+      'Unit', 'Material', 'Make/Process', 'Vendor / SKU', 'Unit $', 'Status', showHwAudit ? 'Hardware' : null, 'Budget', 'Rev', 'State', '',
     ].filter(c => c !== null);
     const tbody = h('tbody');
     if (view === 'flat' || edits) {
@@ -323,6 +354,16 @@ export async function renderBom(container, [id], _p, { setTitle }) {
       h('td', { class: 'small' }, r.vendor_name ? h('div', null, r.vendor_name, r.vendor_sku ? h('div', { class: 'mono muted' }, r.vendor_sku) : null) : h('span', { class: 'muted' }, '')),
       h('td', { class: 'num small' }, r.unit_price != null ? `$${Number(r.unit_price).toFixed(2)}` : h('span', { class: 'muted' }, '')),
       h('td', { class: 'small' }, r.order_status || 'Not Ordered'),
+      showHwAudit ? h('td', { class: 'small' }, (can('engineer') && r.id) ? h('select', {
+        class: 'input sm',
+        onchange: async e => {
+          try {
+            await patch(`/api/bom-lines/${r.id}`, { hardware_status: e.target.value });
+            r.hardware_status = e.target.value;
+            toast('Hardware status saved', 'ok');
+          } catch (err) { fail(err); }
+        },
+      }, HARDWARE_STATUSES.map(([v, l]) => h('option', { value: v, selected: (r.hardware_status || 'unset') === v }, l))) : (HARDWARE_STATUSES.find(([v]) => v === (r.hardware_status || 'unset'))?.[1] || 'Unset')) : null,
       h('td', { class: 'mono small' }, r.subsystem_budget_code || h('span', { class: 'muted' }, '')),
       h('td', null, r.revision),
       h('td', null, stateChip(r.state)),
@@ -381,7 +422,7 @@ export async function renderBom(container, [id], _p, { setTitle }) {
 
   const save = async lines => {
     try {
-      data = await put(`/api/boms/${id}/lines`, { lines: lines.map(l => ({ item_id: l.item_id, part_number: l.part_number, description: l.description, qty: l.qty, uom: l.uom, find_number: l.find_number, refdes: l.refdes, value: l.value, footprint: l.footprint, mpn: l.mpn, manufacturer: l.manufacturer, dnp: l.dnp, configuration_name: l.configuration_name, make_or_buy: l.make_or_buy, vendor_name: l.vendor_name, vendor_sku: l.vendor_sku, product_url: l.product_url, unit_price: l.unit_price, currency: l.currency, lead_time_days: l.lead_time_days, qty_ordered: l.qty_ordered, qty_received: l.qty_received, order_status: l.order_status, subsystem_budget_code: l.subsystem_budget_code })) });
+      data = await put(`/api/boms/${id}/lines`, { lines: lines.map(l => ({ item_id: l.item_id, part_number: l.part_number, description: l.description, qty: l.qty, uom: l.uom, find_number: l.find_number, refdes: l.refdes, value: l.value, footprint: l.footprint, mpn: l.mpn, manufacturer: l.manufacturer, dnp: l.dnp, configuration_name: l.configuration_name, make_or_buy: l.make_or_buy, vendor_name: l.vendor_name, vendor_sku: l.vendor_sku, product_url: l.product_url, unit_price: l.unit_price, currency: l.currency, lead_time_days: l.lead_time_days, qty_ordered: l.qty_ordered, qty_received: l.qty_received, order_status: l.order_status, subsystem_budget_code: l.subsystem_budget_code, hardware_status: l.hardware_status || 'unset' })) });
       edits = null; drafts.clear(draftKey); toast('BOM saved', 'ok'); draw();
     } catch (e) { fail(e); }
   };

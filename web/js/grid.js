@@ -21,17 +21,59 @@ export function isoDate(iso) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+// Long free-text columns that should elide with "..." rather than forcing horizontal scroll
+const ELLIPSIS_FIELDS = new Set(['description', 'details', 'scope', 'affected_text', 'reason', 'tags', 'note', 'comment', 'detail']);
+
 export function mountGrid(host, opts = {}) {
   const dark = isDark();
+  const shouldAutoSize = opts.autoSize !== false;
   const el = h('div', { class: `ag-host ${dark ? 'ag-theme-balham-dark' : 'ag-theme-balham'}` });
   host.innerHTML = '';
   host.appendChild(el);
 
+  const normalizedCols = (opts.columnDefs || []).map(col => {
+    const f = String(col.field || '').toLowerCase();
+    const hdr = String(col.headerName || '').toLowerCase();
+    const isEllipsis = ELLIPSIS_FIELDS.has(f) || hdr === 'description' || hdr === 'details' || hdr === 'tags' || hdr === 'limits' || hdr === 'affects';
+    if (isEllipsis) {
+      const existing = col.cellClass;
+      const cellClass = Array.isArray(existing)
+        ? [...existing, 'ag-cell-ellipsis']
+        : (typeof existing === 'string' && existing ? `${existing} ag-cell-ellipsis` : 'ag-cell-ellipsis');
+      return { ...col, cellClass, tooltipField: col.tooltipField || col.field };
+    }
+    const out = { ...col };
+    if (shouldAutoSize && out.flex && !out.width) {
+      out.minWidth = Math.max(out.minWidth || 120, 140);
+      delete out.flex;
+    }
+    return out;
+  });
+
+  const autoSizeImportant = api => {
+    if (!shouldAutoSize || !api || !api.getColumns || !api.autoSizeColumns) return;
+    const cols = api.getColumns() || [];
+    const ids = cols
+      .filter(c => {
+        const def = c.getColDef ? c.getColDef() : {};
+        const f = String(def.field || '').toLowerCase();
+        const hdr = String(def.headerName || '').toLowerCase();
+        return !(ELLIPSIS_FIELDS.has(f) || hdr === 'description' || hdr === 'details' || hdr === 'tags' || hdr === 'limits' || hdr === 'affects');
+      })
+      .map(c => c.getColId());
+    if (ids.length) {
+      requestAnimationFrame(() => {
+        try { api.autoSizeColumns(ids, false); } catch (e) { /* grid destroyed */ }
+      });
+    }
+  };
+
   const gridOptions = {
-    rowHeight: opts.rowHeight || 36,
-    headerHeight: opts.headerHeight || 34,
+    rowHeight: opts.rowHeight || 34,
+    headerHeight: opts.headerHeight || 32,
     animateRows: false,
     suppressDragLeaveHidesColumns: true,
+    suppressCellFocus: opts.suppressCellFocus !== false,
     enableCellTextSelection: true,
     ensureDomOrder: true,
     defaultColDef: {
@@ -40,10 +82,18 @@ export function mountGrid(host, opts = {}) {
       suppressHeaderMenuButton: true,
       ...(opts.defaultColDef || {}),
     },
-    columnDefs: opts.columnDefs || [],
+    columnDefs: normalizedCols,
     rowData: opts.rowData || [],
     rowSelection: opts.rowSelection || 'single',
     getRowId: opts.getRowId,
+    onFirstDataRendered: ev => {
+      autoSizeImportant(ev.api);
+      if (opts.onFirstDataRendered) opts.onFirstDataRendered(ev);
+    },
+    onRowDataUpdated: ev => {
+      autoSizeImportant(ev.api);
+      if (opts.onRowDataUpdated) opts.onRowDataUpdated(ev);
+    },
     onRowClicked: opts.onRowClicked,
     onRowDoubleClicked: opts.onRowDoubleClicked,
     onSelectionChanged: opts.onSelectionChanged,
@@ -54,10 +104,14 @@ export function mountGrid(host, opts = {}) {
 
   if (typeof window.agGrid !== 'undefined' && window.agGrid.createGrid) {
     const api = window.agGrid.createGrid(el, gridOptions);
+    if (shouldAutoSize) setTimeout(() => autoSizeImportant(api), 40);
     return {
       el,
       api,
-      setRowData: rows => api.setGridOption('rowData', rows || []),
+      setRowData: rows => {
+        api.setGridOption('rowData', rows || []);
+        if (shouldAutoSize) setTimeout(() => autoSizeImportant(api), 30);
+      },
       setQuickFilter: q => api.setGridOption('quickFilterText', q || ''),
       destroy: () => { try { api.destroy(); } catch (e) { /* already destroyed */ } },
     };

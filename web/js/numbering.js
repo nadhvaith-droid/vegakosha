@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // "New part number" dialog: number series and spec codes, with fields built from each scheme and a live preview.
-import { h, mount, icon, get, post, toast, fail, dialog, debounce } from './core.js';
+import { S, h, mount, icon, get, post, toast, fail, dialog, debounce } from './core.js';
 
 const changed = () => window.dispatchEvent(new Event('kosha:changed'));
 
@@ -51,8 +51,9 @@ export async function newPartNumberDialog({ scheme: preselect, onDone } = {}) {
   let controls = {};
 
   const groups = [['sequence', 'Numbers in a series'], ['spec', 'Spec codes (same values, same part)']];
+  const visibleSchemes = schemes.filter(s => (s.id !== 'kit' && s.id !== 'machine-build') || S.features?.oem_xref);
   const drawList = () => mount(list, groups.map(([kind, title]) => {
-    const items = schemes.filter(s => s.kind === kind);
+    const items = visibleSchemes.filter(s => s.kind === kind);
     if (!items.length) return null;
     return [h('div', { class: 'tree-sec' }, title), items.map(s => h('button', {
       class: `tree-node ${s.id === current.id ? 'active' : ''}`, role: 'radio', 'aria-checked': String(s.id === current.id),
@@ -62,8 +63,8 @@ export async function newPartNumberDialog({ scheme: preselect, onDone } = {}) {
     }, h('span', { style: { flex: 1 } }, s.label, s.kind === 'spec' ? h('span', { class: 'muted small' }, ` · ${s.category_name}`) : null),
     s.available === false ? h('span', { class: 'cnt' }, 'not set up') : null))];
   }));
-  if (!schemes.some(s => s.kind === 'spec')) {
-    list.appendChild(h('div', { class: 'small muted', style: { padding: '8px' } }, 'No spec codes yet. An admin can install the General machinery pack under Admin › Packs.'));
+  if (!visibleSchemes.some(s => s.kind === 'spec')) {
+    list.appendChild(h('div', { class: 'small muted', style: { padding: '8px' } }, 'No spec codes installed. Configure under Admin › Standard Packs.'));
   }
 
   const setWhy = (text, enabled) => {
@@ -116,7 +117,7 @@ export async function newPartNumberDialog({ scheme: preselect, onDone } = {}) {
       controls[f.name] = c;
       return c.el;
     });
-    const desc = current.kind === 'sequence' ? h('input', { class: 'input', id: 'nf-desc', value: descs[current.id] || '', placeholder: 'e.g. AGITATOR SHAFT',
+    const desc = current.kind === 'sequence' ? h('input', { class: 'input', id: 'nf-desc', value: descs[current.id] || '', placeholder: 'e.g. PROPULSION NOZZLE',
       oninput: e => { descs[current.id] = e.target.value; } }) : null;
     mount(right,
       h('div', null, h('h3', null, current.label), current.hint ? h('div', { class: 'small muted', style: { marginTop: '4px', lineHeight: 1.45 } }, current.hint) : null,

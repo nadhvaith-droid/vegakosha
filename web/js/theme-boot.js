@@ -3,15 +3,11 @@
 (function () {
   var t = 'light';
   try {
+    var explicit = localStorage.getItem('kosha.theme_explicit') === '1';
     var raw = localStorage.getItem('kosha.theme');
-    if (raw) {
+    if (explicit && raw) {
       var v = JSON.parse(raw);
-      if (v === 'light' || v === 'dark' || v === 'system' || v === 'contrast') t = v;
-    }
-    var a = localStorage.getItem('kosha.accent');
-    if (a) {
-      var av = JSON.parse(a);
-      if (av && av !== 'blue') document.documentElement.setAttribute('data-accent', av);
+      if (v === 'light' || v === 'dark') t = v;
     }
     var z = localStorage.getItem('kosha.textSize');
     if (z) {
@@ -19,8 +15,9 @@
       if (zv && zv !== '100') document.documentElement.setAttribute('data-text', String(zv));
     }
   } catch (e) { /* storage unavailable */ }
+  document.documentElement.removeAttribute('data-accent');
   document.documentElement.setAttribute('data-theme', t);
-  var isDark = t === 'dark' || (t === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  var isDark = t === 'dark';
   document.documentElement.classList.remove('cds-theme-zone-g10', 'cds-theme-zone-g90');
   document.documentElement.classList.add(isDark ? 'cds-theme-zone-g90' : 'cds-theme-zone-g10');
 })();

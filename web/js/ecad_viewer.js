@@ -4,26 +4,30 @@
 import { h, clear, icon, fileUrl } from './core.js';
 import { pinOverlay } from './pins.js';
 
-const LAYER_COLORS = {
-  'F.Cu': '#d94436',
-  'B.Cu': '#3578e5',
-  'F.SilkS': '#38c9c9',
-  'B.SilkS': '#c758c7',
-  'Edge.Cuts': '#e2b93b',
-  'F.Mask': '#4fb370',
-  'B.Mask': '#8957e5',
-  'Drills': '#f0f6fc',
-  'Wires': '#4fb370',
-  'Symbols': '#ef5a28',
-  'Sheets': '#539bf5',
+function ecadToken(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+const LAYER_TOKEN = {
+  'F.Cu': '--ecad-cu-f',
+  'B.Cu': '--ecad-cu-b',
+  'F.SilkS': '--ecad-silk-f',
+  'B.SilkS': '--ecad-silk-b',
+  'Edge.Cuts': '--ecad-edge',
+  'F.Mask': '--ecad-mask-f',
+  'B.Mask': '--ecad-mask-b',
+  'Drills': '--ecad-drill',
+  'Wires': '--ecad-wire',
+  'Symbols': '--ecad-sym',
+  'Sheets': '--ecad-sheet',
 };
 
 function layerColor(name) {
-  if (LAYER_COLORS[name]) return LAYER_COLORS[name];
-  if (/^In\d+\.Cu$/i.test(name)) return '#d29922';
-  if (name.startsWith('F.')) return '#cf4336';
-  if (name.startsWith('B.')) return '#3578e5';
-  return '#8b949e';
+  if (LAYER_TOKEN[name]) return ecadToken(LAYER_TOKEN[name]);
+  if (/^In\d+\.Cu$/i.test(name)) return ecadToken('--ecad-cu-in');
+  if (name.startsWith('F.')) return ecadToken('--ecad-cu-f');
+  if (name.startsWith('B.')) return ecadToken('--ecad-cu-b');
+  return ecadToken('--ecad-muted');
 }
 
 export function ecadViewer(stage, tools, det, v, opts = {}) {
@@ -34,29 +38,13 @@ export function ecadViewer(stage, tools, det, v, opts = {}) {
   const visible = new Set();
   const view = { scale: 1, tx: 0, ty: 0, dragging: false, sx: 0, sy: 0, moved: false };
 
-  const wrap = h('div', {
-    style: {
-      position: 'absolute', inset: 0, display: 'flex', flexDirection: 'row',
-      background: '#0d1520', color: '#e6edf3', overflow: 'hidden',
-    },
-  });
-  const canvasBox = h('div', { style: { position: 'relative', flex: 1, minWidth: 0, overflow: 'hidden' } });
-  const canvas = h('canvas', { style: { width: '100%', height: '100%', display: 'block', cursor: 'grab' } });
-  const hud = h('div', {
-    class: 'small',
-    style: {
-      position: 'absolute', left: '12px', bottom: '12px', padding: '6px 10px', borderRadius: '6px',
-      background: 'rgba(13,21,32,0.88)', border: '1px solid #30363d', pointerEvents: 'none',
-    },
-  }, 'Loading ECAD view…');
+  const wrap = h('div', { class: 'ecad-wrap' });
+  const canvasBox = h('div', { class: 'ecad-canvas-box' });
+  const canvas = h('canvas', { class: 'ecad-canvas' });
+  const hud = h('div', { class: 'small ecad-hud' }, 'Loading ECAD view…');
   canvasBox.append(canvas, hud);
 
-  const side = h('aside', {
-    style: {
-      width: '260px', flexShrink: 0, background: '#121b28', borderLeft: '1px solid #283548',
-      display: 'flex', flexDirection: 'column', overflow: 'hidden', fontSize: '12px',
-    },
-  });
+  const side = h('aside', { class: 'ecad-side' });
   wrap.append(canvasBox, side);
   stage.appendChild(wrap);
 
@@ -119,24 +107,21 @@ export function ecadViewer(stage, tools, det, v, opts = {}) {
   };
 
   const searchInp = h('input', {
-    class: 'input', type: 'search', placeholder: 'Search RefDes / MPN…',
+    class: 'input ecad-search', type: 'search', placeholder: 'Search RefDes / MPN…',
     'aria-label': 'Search ECAD components',
-    style: { background: '#0d1520', color: '#e6edf3', borderColor: '#30363d', fontSize: '12px' },
   });
   searchInp.addEventListener('input', () => renderSide());
 
   function renderSide() {
     clear(side);
     if (!data) return;
-    const metaRow = h('div', { style: { padding: '10px 12px', borderBottom: '1px solid #283548' } },
+    const metaRow = h('div', { class: 'ecad-sec' },
       h('div', { style: { fontWeight: 600, marginBottom: '4px' } }, data.kind === 'schematic' ? 'Schematic' : data.kind === 'gerber' ? 'Gerber Fabrication' : 'PCB Layout'),
       data.width_mm ? h('div', { class: 'muted' }, `${data.width_mm} × ${data.height_mm} mm · ${data.net_count || 0} nets`) : null,
-      det.pcb_sync?.schematic_newer ? h('div', {
-        style: { marginTop: '6px', padding: '6px 8px', borderRadius: '6px', background: '#4a2518', color: '#ffb4a2', border: '1px solid #d94436' },
-      }, det.pcb_sync.warning || 'Schematic has newer edits than this PCB.') : null);
+      det.pcb_sync?.schematic_newer ? h('div', { class: 'ecad-warn' }, det.pcb_sync.warning || 'Schematic has newer edits than this PCB.') : null);
     side.appendChild(metaRow);
 
-    const layersBox = h('div', { style: { padding: '8px 12px', borderBottom: '1px solid #283548' } },
+    const layersBox = h('div', { class: 'ecad-sec' },
       h('div', { class: 'muted', style: { marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.04em', fontSize: '11px' } }, 'Layers'));
     for (const ly of data.layers || []) {
       const cb = h('input', { type: 'checkbox', checked: visible.has(ly) });
@@ -150,7 +135,7 @@ export function ecadViewer(stage, tools, det, v, opts = {}) {
     }
     side.appendChild(layersBox);
 
-    const compHead = h('div', { style: { padding: '8px 12px 4px', borderBottom: '1px solid #283548' } },
+    const compHead = h('div', { class: 'ecad-sec', style: { paddingBottom: '4px' } },
       h('div', { class: 'muted', style: { marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.04em', fontSize: '11px' } }, `Components (${(data.components || []).length})`),
       searchInp);
     const list = h('div', { style: { flex: 1, overflow: 'auto', padding: '4px 8px' } });
@@ -161,15 +146,10 @@ export function ecadViewer(stage, tools, det, v, opts = {}) {
       const active = selectedRef && (c.refdes || '').toLowerCase() === selectedRef.toLowerCase();
       list.appendChild(h('button', {
         type: 'button',
-        style: {
-          width: '100%', textAlign: 'left', padding: '5px 8px', marginBottom: '2px', borderRadius: '4px',
-          border: active ? '1px solid #e2b93b' : '1px solid transparent',
-          background: active ? '#283548' : 'transparent', color: '#e6edf3', cursor: 'pointer',
-          display: 'flex', justifyContent: 'space-between', gap: '6px',
-        },
+        class: `ecad-comp ${active ? 'active' : ''}`,
         onclick: () => focusRef(c.refdes, true),
-      }, h('span', { class: 'mono', style: { fontWeight: 600, color: '#539bf5' } }, c.refdes || '?'),
-        h('span', { class: 'ellipsis', style: { color: '#adbac7' } }, c.value || c.footprint || '')));
+      }, h('span', { class: 'mono ecad-comp-ref' }, c.refdes || '?'),
+        h('span', { class: 'ellipsis ecad-comp-val' }, c.value || c.footprint || '')));
     }
     side.append(compHead, list);
   }
@@ -185,8 +165,15 @@ export function ecadViewer(stage, tools, det, v, opts = {}) {
       canvas.height = Math.floor(hPx * dpr);
     }
     const ctx = canvas.getContext('2d');
+    const cBg = ecadToken('--ecad-bg');
+    const cGrid = ecadToken('--ecad-grid');
+    const cSheetFill = ecadToken('--ecad-sheet-fill');
+    const cInk = ecadToken('--ecad-ink');
+    const cInk2 = ecadToken('--ecad-ink-2');
+    const cMuted = ecadToken('--ecad-muted');
+    const cEdge = ecadToken('--ecad-edge');
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = '#0d1520';
+    ctx.fillStyle = cBg;
     ctx.fillRect(0, 0, w, hPx);
 
     ctx.save();
@@ -195,7 +182,7 @@ export function ecadViewer(stage, tools, det, v, opts = {}) {
 
     // Subtle grid
     const [bx, by, bw, bh] = data.bbox || [0, 0, 100, 60];
-    ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+    ctx.strokeStyle = cGrid;
     ctx.lineWidth = Math.max(0.05, 1 / view.scale);
     const step = bw > 200 ? 10 : 5;
     for (let gx = Math.floor(bx / step) * step; gx <= bx + bw; gx += step) {
@@ -208,16 +195,16 @@ export function ecadViewer(stage, tools, det, v, opts = {}) {
     if (data.kind === 'schematic') {
       if (visible.has('Sheets')) {
         ctx.strokeStyle = layerColor('Sheets');
-        ctx.fillStyle = 'rgba(31,49,66,0.6)';
+        ctx.fillStyle = cSheetFill;
         ctx.lineWidth = Math.max(0.25, 1.5 / view.scale);
         for (const s of data.sheets || []) {
           ctx.fillRect(s.x, s.y, s.w, s.h);
           ctx.strokeRect(s.x, s.y, s.w, s.h);
           if (view.scale > 1.2) {
-            ctx.fillStyle = '#adbac7';
+            ctx.fillStyle = cInk2;
             ctx.font = `${Math.max(2, 10 / view.scale)}px sans-serif`;
             ctx.fillText(s.name || s.file || 'Sheet', s.x + 1, s.y - 1);
-            ctx.fillStyle = 'rgba(31,49,66,0.6)';
+            ctx.fillStyle = cSheetFill;
           }
         }
       }
@@ -233,11 +220,11 @@ export function ecadViewer(stage, tools, det, v, opts = {}) {
       if (visible.has('Symbols')) {
         for (const c of data.components || []) {
           const isSel = selectedRef && (c.refdes || '').toLowerCase() === selectedRef.toLowerCase();
-          ctx.strokeStyle = isSel ? '#e2b93b' : (c.dnp ? '#7d8590' : layerColor('Symbols'));
+          ctx.strokeStyle = isSel ? cEdge : (c.dnp ? cMuted : layerColor('Symbols'));
           ctx.lineWidth = isSel ? Math.max(0.6, 2.5 / view.scale) : Math.max(0.3, 1.2 / view.scale);
           ctx.strokeRect(c.x - 3, c.y - 2, 6, 4);
           if (view.scale > 1.4) {
-            ctx.fillStyle = isSel ? '#e2b93b' : '#e6edf3';
+            ctx.fillStyle = isSel ? cEdge : cInk;
             ctx.font = `${Math.max(1.8, 10 / view.scale)}px monospace`;
             ctx.fillText(c.refdes || '', c.x - 3, c.y - 2.6);
           }
@@ -266,7 +253,7 @@ export function ecadViewer(stage, tools, det, v, opts = {}) {
       for (const pd of data.pads || []) {
         if (!visible.has(pd.layer)) continue;
         const isSel = selectedRef && (pd.refdes || '').toLowerCase() === selectedRef.toLowerCase();
-        ctx.fillStyle = isSel ? '#e2b93b' : layerColor(pd.layer);
+        ctx.fillStyle = isSel ? cEdge : layerColor(pd.layer);
         ctx.fillRect(pd.x - pd.w / 2, pd.y - pd.h / 2, pd.w, pd.h);
       }
       if (visible.has('Drills')) {
@@ -281,11 +268,11 @@ export function ecadViewer(stage, tools, det, v, opts = {}) {
         const isSel = selectedRef && (c.refdes || '').toLowerCase() === selectedRef.toLowerCase();
         if (!isSel && view.scale < 2.2) continue;
         if (isSel) {
-          ctx.strokeStyle = '#e2b93b';
+          ctx.strokeStyle = cEdge;
           ctx.lineWidth = Math.max(0.3, 2 / view.scale);
           ctx.beginPath(); ctx.arc(c.x, c.y, 2.5, 0, Math.PI * 2); ctx.stroke();
         }
-        ctx.fillStyle = isSel ? '#e2b93b' : '#adbac7';
+        ctx.fillStyle = isSel ? cEdge : cInk2;
         ctx.font = `${Math.max(0.8, 10 / view.scale)}px monospace`;
         ctx.fillText(c.refdes || '', c.x + 0.8, c.y - 0.8);
       }

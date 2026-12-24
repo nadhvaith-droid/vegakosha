@@ -2,11 +2,6 @@
 // Interactive spatial review pins for 3D (WebGL STL), 2D (SVG/PDF), and ECAD viewers, plus Explorer Inspector list.
 import { h, clear, icon, get, post, patch, del, toast, fail, dialog, can, ago } from './core.js';
 
-const SEV_STYLE = {
-  blocker: { bg: '#d93829', fg: '#ffffff', label: 'Blocker' },
-  comment: { bg: '#d9822b', fg: '#ffffff', label: 'Comment' },
-};
-
 const STATUS_STYLE = {
   open: 'st-review',
   resolved: 'st-in_work',
@@ -19,19 +14,8 @@ export function pinOverlay(stage, tools, det, v, viewType, opts = {}) {
   let pins = [];
   let activePinId = opts.initialPinId || null;
 
-  const layer = h('div', {
-    style: {
-      position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'hidden', zIndex: 12,
-    },
-  });
-  const cardHost = h('div', {
-    style: {
-      position: 'absolute', right: '14px', top: '14px', width: '280px', maxHeight: '72%',
-      overflow: 'auto', background: 'rgba(20, 26, 34, 0.94)', color: '#e6edf3',
-      border: '1px solid #30363d', borderRadius: '8px', padding: '10px', zIndex: 14,
-      display: 'none', pointerEvents: 'auto', fontSize: '12px',
-    },
-  });
+  const layer = h('div', { class: 'pin-layer' });
+  const cardHost = h('div', { class: 'pin-card-host' });
   stage.append(layer, cardHost);
 
   const countChip = h('span', { class: 'chip', style: { marginLeft: '4px' } }, '0');
@@ -81,30 +65,13 @@ export function pinOverlay(stage, tools, det, v, viewType, opts = {}) {
       const pt = project(p.coordinates || {});
       if (!pt || pt.visible === false) return;
       const isDone = p.status !== 'open';
-      const st = SEV_STYLE[p.severity] || SEV_STYLE.comment;
-      const bg = isDone ? '#2ea043' : st.bg;
+      const tone = isDone ? 'done' : (p.severity === 'blocker' ? 'blocker' : 'comment');
       const selected = activePinId === p.id;
       const marker = h('button', {
         type: 'button',
+        class: `pin-marker ${tone} ${selected ? 'selected' : ''}`,
         title: `#${idx + 1} (${p.severity} · ${p.status}): ${p.body}`,
-        style: {
-          position: 'absolute',
-          left: `${pt.x}px`,
-          top: `${pt.y}px`,
-          transform: 'translate(-50%, -100%)',
-          pointerEvents: 'auto',
-          width: '24px',
-          height: '24px',
-          borderRadius: '12px 12px 12px 2px',
-          border: selected ? '2px solid #fff' : '1px solid rgba(0,0,0,0.45)',
-          background: bg,
-          color: '#fff',
-          fontSize: '11px',
-          fontWeight: 700,
-          cursor: 'pointer',
-          boxShadow: '0 2px 6px rgba(0,0,0,0.4)',
-          padding: 0,
-        },
+        style: { left: `${pt.x}px`, top: `${pt.y}px` },
         onclick: ev => {
           ev.stopPropagation();
           activePinId = p.id;
@@ -133,13 +100,7 @@ export function pinOverlay(stage, tools, det, v, viewType, opts = {}) {
       return;
     }
     pins.forEach((p, idx) => {
-      const box = h('div', {
-        style: {
-          padding: '8px', marginBottom: '6px', borderRadius: '6px',
-          background: activePinId === p.id ? '#243040' : '#18212d',
-          border: activePinId === p.id ? '1px solid #539bf5' : '1px solid #283548',
-        },
-      });
+      const box = h('div', { class: `pin-item ${activePinId === p.id ? 'active' : ''}` });
       box.append(
         h('div', { class: 'row wrap', style: { gap: '6px', marginBottom: '4px' } },
           h('b', null, `#${idx + 1}`),

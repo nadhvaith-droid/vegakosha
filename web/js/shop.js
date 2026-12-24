@@ -5,7 +5,7 @@ import { t } from './locale.js';
 
 const canScan = () => 'BarcodeDetector' in window && !!navigator.mediaDevices?.getUserMedia;
 
-// what a scanned QR code means: VEGAKosha's own label (…#/shop?pn=MX-100-020) or a bare part number
+// what a scanned QR code means: VEGAKosha's own label (...#/shop?pn=PN-100-020) or a bare part number
 export function partFromCode(text) {
   const s = String(text || '').trim();
   const m = s.match(/[#?&]pn=([^&#]+)/) || s.match(/#\/shop\?pn=([^&#]+)/);
@@ -29,7 +29,7 @@ function drawingCard(d) {
 export async function renderShop(container, _m, params, { setTitle }) {
   setTitle(t('shop.title', 'Shop view'));
   const input = h('input', { class: 'input shop-input', id: 'shop-pn', type: 'search', autocomplete: 'off', value: params.pn || '',
-    placeholder: t('shop.placeholder', 'Part number, for example MX-100-020'), 'aria-label': 'Part number' });
+    placeholder: t('shop.placeholder', 'Part number, for example PN-100-020'), 'aria-label': 'Part number' });
   const out = h('div', { id: 'shop-result', class: 'col', style: { gap: '16px' } });
   let stopCamera = null;
 
@@ -77,9 +77,12 @@ export async function renderShop(container, _m, params, { setTitle }) {
     tick();
   };
 
-  const scanBtn = h('button', { class: 'btn lg', id: 'shop-scan', disabled: !canScan(),
-    title: canScan() ? 'Open the camera and read the QR code on the job card' : 'This browser cannot read QR codes with the camera. Type the part number instead.',
-    onclick: e => scan(e.currentTarget) }, icon('camera', 18), t('shop.scan', 'Scan QR code'));
+  const scanTip = canScan()
+    ? 'Open the camera and read the QR code on the job card'
+    : 'This browser cannot read QR codes with the camera. Type the part number instead.';
+  const scanBtn = h('span', { title: scanTip, style: { display: 'inline-flex' } },
+    h('button', { class: 'btn lg', id: 'shop-scan', disabled: !canScan(), title: scanTip,
+      onclick: e => scan(e.currentTarget) }, icon('camera', 18), t('shop.scan', 'Scan QR code')));
   input.addEventListener('keydown', e => { if (e.key === 'Enter') show(input.value); });
 
   mount(container, h('div', { class: 'page-pad shop' },

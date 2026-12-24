@@ -214,24 +214,24 @@ def seed() -> None:
     nozzle = _put(elena, f_p1_prp, "PRP-100-010 Graphite Nozzle.dxf",
                   W.shaft(nozzle_l, (60, 75, 95, 75, 65), values=tb("PRP-100-010", "GRAPHITE NOZZLE", "Graphite", "A")),
                   comment="Initial throat geometry")
-    _release(elena, nozzle["id"], "Rev A released for machining")
+    _release(alex, nozzle["id"], "Rev A released for machining", submitter=elena)
     lifecycle.revise(elena, nozzle["id"], "Expand exit bell diameter for altitude performance")
     lifecycle.checkout(elena, nozzle["id"])
     _put(elena, f_p1_prp, "PRP-100-010 Graphite Nozzle.dxf",
          W.shaft(nozzle_l, (60, 80, 105, 80, 70), values=tb("PRP-100-010", "GRAPHITE NOZZLE", "Graphite", "B")),
          comment="Expanded exit bell Ø105", doc_id=nozzle["id"])
-    _release(elena, nozzle["id"], "Rev B released")
+    _release(alex, nozzle["id"], "Rev B released", submitter=elena)
 
     nozzle_stl = _put(elena, f_p1_prp, "PRP-100-010 Graphite Nozzle.stl",
                       M.write_stl(M.shaft_mesh(nozzle_l, (60, 80, 105, 80, 70)), "PRP-100-010"),
                       comment="Solid mesh for nozzle rev B")
-    _release(elena, nozzle_stl["id"], material="Graphite", description="GRAPHITE NOZZLE")
+    _release(alex, nozzle_stl["id"], material="Graphite", description="GRAPHITE NOZZLE", submitter=elena)
 
     chamber = _put(elena, f_p1_prp, "PRP-100-020 Motor Casing Tube.step",
                    _step_bytes("PRP-100-020 Motor Casing Tube.step", "Elena Chen", "PRP-100-020", "MOTOR CASING TUBE"),
                    comment="6061-T6 pressure vessel casing",
                    props={"Material": "6061-T6", "Description": "MOTOR CASING TUBE"})
-    _release(elena, chamber["id"], material="6061-T6", description="MOTOR CASING TUBE")
+    _release(alex, chamber["id"], material="6061-T6", description="MOTOR CASING TUBE", submitter=elena)
 
     # --- Airframe: Fin + Nosecone ---
     fin = _put(maya, f_p1_arf, "ARF-100-010 Stabilizer Fin.dxf",

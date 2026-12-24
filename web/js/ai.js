@@ -304,7 +304,7 @@ export async function renderAsk(container, _m, params, { setTitle }) {
         S.user.role === 'admin' ? h('a', { href: '#/admin?tab=ai' }, 'Switch it on under Admin › AI.') : 'An administrator can switch it on under Admin › AI.'))));
     return;
   }
-  const q = h('textarea', { class: 'input', id: 'ask-q', rows: 2, maxlength: 500, placeholder: 'For example: Which change orders touch the agitator shaft, and what is its material?', value: params.q || '' });
+  const q = h('textarea', { class: 'input', id: 'ask-q', rows: 2, maxlength: 500, placeholder: 'For example: Which change orders touch the main bracket, and what is its material?', value: params.q || '' });
   const btn = h('button', { class: 'btn primary', type: 'submit' }, icon('sparkle', 16), 'Ask');
   const list = h('div', { class: 'col', style: { gap: '14px' } });
   const draw = () => mount(list, asked.length ? asked.slice().reverse().map(a => answerCard(a.q, a.sug, a.retry)) :
@@ -334,7 +334,7 @@ export async function renderAsk(container, _m, params, { setTitle }) {
   });
   q.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); } });
   mount(container, h('div', { class: 'page-pad', style: { maxWidth: '980px' } },
-    h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Ask VEGAKosha'), h('div', { class: 'sub' }, 'Questions answered from VEGAKosha\'s records, with links to the records. Suggestions only: check the records before you act.'))),
+    h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Ask VEGAKosha'))),
     form, h('div', { style: { marginTop: '16px' } }, list)));
   draw();
   if (params.q && !asked.some(a => a.q === params.q.trim())) { q.value = ''; ask(params.q.trim()); }

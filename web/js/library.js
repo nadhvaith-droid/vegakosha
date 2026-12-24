@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Standard-parts library: browse by category, filter by size, search by designation, "Use this part".
-import { S, h, mount, icon, get, post, toast, fail, dialog, debounce, can } from './core.js';
+import { S, h, mount, icon, get, post, toast, fail, dialog, debounce, can, makeSplitter } from './core.js';
 import { fieldControl, newPartNumberDialog } from './numbering.js';
 import { mountGrid } from './grid.js';
 
@@ -90,8 +90,8 @@ export async function renderLibrary(container, _m, params, { setTitle }) {
   const tables = ov.categories.flatMap(c => c.tables);
   let tableId = tables.some(t => t.id === params.table) ? params.table : (tables[0] && tables[0].id);
   let size = params.size || '';
-  const qInput = h('input', { class: 'input', type: 'search', id: 'lib-q', value: params.q || '', autocomplete: 'off', style: { width: '360px', height: '28px', minHeight: '28px' },
-    placeholder: 'Search by designation, e.g. M16x60 8.8, 6205-2RS, DIN 912 M8' });
+  const qInput = h('input', { class: 'input', type: 'search', id: 'lib-q', value: params.q || '', autocomplete: 'off', style: { width: '380px', maxWidth: '100%', height: '28px', minHeight: '28px' },
+    placeholder: 'Search designation (e.g. M16x60, 6205-2RS)' });
   const side = h('nav', { class: 'lib-side', 'aria-label': 'Library categories' });
   const main = h('section', { class: 'lib-main' });
   let grid = null;
@@ -147,6 +147,7 @@ export async function renderLibrary(container, _m, params, { setTitle }) {
         headerName: hdr,
         minWidth: minW,
         flex: 1,
+        headerClass: c.type === 'text' ? '' : 'ag-right-aligned-header',
         cellClass: c.type === 'text' ? (c.name === keyCol ? 'ag-cell-mono' : '') : 'ag-cell-num',
         valueGetter: p => p.data?.values?.[c.name] ?? '',
       });
@@ -173,7 +174,7 @@ export async function renderLibrary(container, _m, params, { setTitle }) {
       sortable: false,
       resizable: false,
       cellRenderer: p => (p.data ? h('button', {
-        class: 'btn sm ghost',
+        class: 'btn sm',
         title: can('engineer') ? 'Choose options and add this part to VEGAKosha' : noRole,
         onclick: e => { e.stopPropagation(); useDialog({ ...t, options: r.options }, p.data); },
       }, 'Add') : null),
@@ -254,12 +255,17 @@ export async function renderLibrary(container, _m, params, { setTitle }) {
     h('span', { class: 'spacer' }),
     h('button', { class: 'btn primary sm', onclick: () => newPartNumberDialog() }, icon('plus', 14), 'New part number'));
 
+  const libBody = ov.installed ? h('div', { class: 'lib-body' }) : null;
+  if (libBody) {
+    const sep = makeSplitter({ key: 'lib-side', cssVar: '--lib-side-w', container: libBody, defaultPx: 260, min: 180, max: 420 });
+    libBody.append(side, sep, main);
+  }
   mount(container, h('div', { class: 'lib-wrap' },
     bar,
     !ov.installed ? h('div', { class: 'page-pad' }, h('div', { class: 'banner info' }, icon('info'), h('div', null,
       'No standard-parts data is installed yet. ',
       S.user.role === 'admin' ? [h('a', { href: '#/admin?tab=packs' }, 'Install the Standard parts pack'), ' under Admin › Packs.'] : 'Ask your admin to install the Standard parts pack under Admin › Packs.')))
-      : h('div', { class: 'lib-body' }, side, main)));
+      : libBody));
 
   if (ov.installed) {
     drawSide();

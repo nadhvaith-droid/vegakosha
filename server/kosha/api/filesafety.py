@@ -2,7 +2,7 @@
 """File safety: resumable uploads, the recycle bin, the two-admin purge and the clean-up of unfinished files."""
 from __future__ import annotations
 
-from .. import filesafety, lifecycle, resumable
+from .. import filesafety, lifecycle, projects, resumable
 from ..addins import registry
 from ..web import Req, api
 
@@ -49,7 +49,7 @@ def cancel_upload(req: Req):
 
 @api("GET", "/api/recycle-bin", role="engineer")
 def recycle_bin(req: Req):
-    return {"files": filesafety.bin_listing(req.user), "days": filesafety._days()}
+    return {"files": filesafety.bin_listing(req.user), "projects": projects.deleted_projects(req.user), "days": filesafety._days()}
 
 
 @api("POST", "/api/recycle-bin/{id:int}/restore", role="engineer")

@@ -96,6 +96,8 @@ const P = {
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .8-1 1.5v.7M12 17v.5"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/>',
   theme: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
+  moon: '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>',
   camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   qr: '<rect x="4" y="4" width="6" height="6"/><rect x="14" y="4" width="6" height="6"/><rect x="4" y="14" width="6" height="6"/><path d="M14 14h2v2h-2zM18 18h2v2h-2zM14 18h2M18 14h2"/>',
   mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
@@ -249,7 +251,7 @@ export function lifecyclePipe(steps, currentKey, nextText = '') {
     const isDone = i < idx || (i === steps.length - 1 && k === currentKey);
     const isCur = i === idx && !isDone;
     row.appendChild(h('span', { class: `plm-step ${isDone ? 'done' : isCur ? 'cur' : ''}` },
-      h('span', { class: 'p-dot', 'aria-hidden': 'true' }, isDone ? '✓' : String(i + 1)),
+      h('span', { class: 'p-dot', 'aria-hidden': 'true' }, isDone ? icon('check', 10) : String(i + 1)),
       h('span', null, label)));
   });
   return h('div', { class: 'plm-pipe' },
@@ -363,7 +365,9 @@ export async function downloadDoc(id, version, extra = '') {
 export function logout(expired) {
   // end the session on the server too, so the token can't be used again
   if (!expired && S.token) fetch('/api/auth/logout', { method: 'POST', keepalive: true, headers: { Authorization: `Bearer ${S.token}` } }).catch(() => {});
-  fetch('http://127.0.0.1:47321/auth/signout', { method: 'POST', mode: 'cors', keepalive: true }).catch(() => {});
+  if ((typeof window !== 'undefined' && window.chrome?.webview) || localStorage.getItem('kosha.desktop_bridge') === '1') {
+    fetch('http://127.0.0.1:47321/auth/signout', { method: 'POST', mode: 'cors', keepalive: true }).catch(() => {});
+  }
   S.token = ''; S.user = null;
   if (window.koshaLive) { window.koshaLive.close(); window.koshaLive = null; }   // the live updates connection
   localStorage.removeItem('kosha.token');
@@ -541,4 +545,61 @@ export function tabs(items, active, onSelect) {
 export function thumb(doc, cls = 'mini') {
   if (doc.preview_kind) return h('img', { class: cls, src: fileUrl(doc.id, 'preview', doc.version), alt: '', loading: 'lazy' });
   return h('span', { class: `${cls} thumb-ph` }, icon(doc.doc_type === 'assembly' ? 'cube' : 'file', 16));
+}
+
+// Reusable draggable split-pane handle persisted in localStorage.
+export function makeSplitter({ key, cssVar, container, defaultPx, min = 180, max = 720, invert = false, onResize }) {
+  const storageKey = `split:${key}`;
+  const clamp = v => Math.max(min, Math.min(max, Math.round(v)));
+  let size = Number(store(storageKey));
+  if (!Number.isFinite(size) || size < min || size > max) size = defaultPx;
+  const apply = v => {
+    size = clamp(v);
+    if (container && cssVar) container.style.setProperty(cssVar, `${size}px`);
+    sep.setAttribute('aria-valuenow', String(size));
+    if (typeof onResize === 'function') onResize(size);
+  };
+  const sep = h('div', {
+    class: 'splitter',
+    role: 'separator',
+    'aria-orientation': 'vertical',
+    'aria-label': `Resize ${key.replace(/[-_]/g, ' ')} pane`,
+    'aria-valuemin': String(min),
+    'aria-valuemax': String(max),
+    'aria-valuenow': String(size),
+    tabindex: '0',
+    title: 'Drag to resize (double-click to reset)',
+  });
+  if (container && cssVar) container.style.setProperty(cssVar, `${size}px`);
+
+  sep.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startSize = size;
+    sep.classList.add('dragging');
+    sep.setPointerCapture?.(e.pointerId);
+    const onMove = ev => {
+      const dx = ev.clientX - startX;
+      apply(invert ? startSize - dx : startSize + dx);
+    };
+    const onUp = () => {
+      sep.classList.remove('dragging');
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      store(storageKey, size);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  });
+  sep.addEventListener('dblclick', () => { apply(defaultPx); store(storageKey, size); });
+  sep.addEventListener('keydown', e => {
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const step = e.shiftKey ? 40 : 16;
+      const dir = e.key === 'ArrowLeft' ? -1 : 1;
+      apply(size + (invert ? -dir : dir) * step);
+      store(storageKey, size);
+    }
+  });
+  return sep;
 }

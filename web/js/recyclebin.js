@@ -1,20 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Recycle bin: deleted files wait here and can be put back; admins purge for good, one asking and another confirming.
 import { S, h, mount, get, post, put, toast, fail, dialog, ago, fmtDate, can, icon } from './core.js';
+import { preflightDialog, showReceipt } from './preflight.js';
 
 const changed = () => window.dispatchEvent(new Event('kosha:changed'));
 
 function purgeDialog(files, done) {
-  const note = h('textarea', { class: 'input', rows: 3, placeholder: 'For example: customer drawing returned under the contract', 'aria-label': 'Reason' });
-  dialog({ title: `Purge ${files.length} file${files.length > 1 ? 's' : ''} for good`, body: [
-    h('p', { style: { marginTop: 0 } }, 'Purging removes the stored content for good; the record and its history stay. A second admin must confirm it. Backups still hold the file until they expire.'),
-    h('ul', null, files.slice(0, 10).map(f => h('li', null, f.filename)), files.length > 10 ? h('li', null, `… and ${files.length - 10} more`) : null),
-    h('div', { class: 'field' }, h('label', null, 'Why must these files be removed?'), note)],
-  actions: [{ label: 'Cancel' }, { label: 'Ask a second admin', danger: true, onClick: async () => {
-    await post('/api/purges', { document_ids: files.map(f => f.id), note: note.value });
-    toast('Asked. Another admin confirms it under Recycle bin.', 'ok');
-    done();
-  } }] });
+  preflightDialog({
+    title: `Purge ${files.length} file${files.length > 1 ? 's' : ''} for good`,
+    tier: 'high',
+    keyword: 'PURGE',
+    danger: true,
+    confirmLabel: 'Request permanent purge',
+    rationaleLabel: 'Reason for permanent removal',
+    rationalePlaceholder: 'e.g. Customer drawing returned under contract',
+    consequences: [
+      `Requests permanent erasure of ${files.length} stored file blob(s)`,
+      'Requires confirmation from a second Administrator before bytes are deleted',
+      'Audit metadata and history remain permanently recorded',
+    ],
+    extraBody: h('ul', { class: 'small', style: { margin: 0, paddingLeft: '18px' } },
+      files.slice(0, 8).map(f => h('li', null, f.filename)),
+      files.length > 8 ? h('li', null, `... and ${files.length - 8} more`) : null),
+    onConfirm: async ({ rationale }) => {
+      await post('/api/purges', { document_ids: files.map(f => f.id), note: rationale });
+      toast('Purge requested. A second admin must confirm it.', 'ok');
+      done();
+    },
+  });
 }
 
 async function adminPart(r, draw) {
@@ -34,7 +47,23 @@ async function adminPart(r, draw) {
             : h('span', { class: `chip ${q.status === 'done' ? 'st-obsolete' : ''}` }, `${q.status === 'done' ? 'Purged' : 'Cancelled'} by ${q.decided_by_name} ${fmtDate(q.decided_at)}`)),
           h('td', { class: 'nowrap' }, q.status !== 'waiting' ? null : h('div', { class: 'row' },
             h('button', { class: 'btn sm danger', disabled: mine, title: mine ? 'A second admin confirms; you asked for this purge.' : 'Remove the content of these files for good',
-              onclick: async () => { try { const d = await post(`/api/purges/${q.id}/confirm`); toast(`Purged. ${d.removed_files} stored file${d.removed_files === 1 ? '' : 's'} removed.`, 'ok'); draw(); } catch (e) { fail(e); } } }, 'Confirm purge'),
+              onclick: () => preflightDialog({
+                title: `Confirm permanent purge (#${q.id})`,
+                tier: 'high',
+                keyword: 'PURGE',
+                danger: true,
+                confirmLabel: 'Confirm purge',
+                rationaleLabel: 'Second-admin confirmation note',
+                consequences: [
+                  `Permanently removes stored bytes for: ${q.files.map(f => f.filename).join(', ')}`,
+                  'Cannot be undone once executed (backups hold files until retention expires)',
+                ],
+                onConfirm: async () => {
+                  const d = await post(`/api/purges/${q.id}/confirm`);
+                  showReceipt(`Purged ${d.removed_files} stored file${d.removed_files === 1 ? '' : 's'}`, d?.audit_receipt);
+                  draw();
+                },
+              }) }, 'Confirm purge'),
             h('button', { class: 'btn sm', onclick: async () => { try { await post(`/api/purges/${q.id}/cancel`); draw(); } catch (e) { fail(e); } } }, 'Cancel'))));
       }))) : h('p', { class: 'muted' }, 'No purges asked for.'),
   ];
@@ -53,8 +82,7 @@ export async function renderBin(container, _m, _p, { setTitle }) {
       purgeBtn.title = picked.size ? '' : 'Tick files first';
     };
     mount(container, h('div', { class: 'page-pad' },
-      h('div', { class: 'page-head' }, h('div', { style: { flex: 1 } }, h('h1', null, 'Recycle bin'),
-        h('div', { class: 'sub' }, `Deleted files wait here and go back to their folder with one click. People can put back their own files for ${r.days} days; after that an admin can. Nothing leaves the bin by itself.`)),
+      h('div', { class: 'page-head' }, h('div', { style: { flex: 1 } }, h('h1', null, 'Recycle bin')),
       h('a', { class: 'btn', href: '#/files' }, icon('folder', 16), 'Back to files'),
       admin ? purgeBtn : null),
       h('div', { class: 'panel', style: { overflow: 'auto' } }, h('table', { class: 'tbl' },
@@ -69,6 +97,29 @@ export async function renderBin(container, _m, _p, { setTitle }) {
                 try { const d = await post(`/api/recycle-bin/${f.id}/restore`); toast(`${d.filename} is back.`, 'ok'); changed(); draw(); } catch (e) { fail(e); }
               } }, 'Put back')])))
           : h('tr', null, h('td', { colspan: admin ? 7 : 6 }, h('div', { class: 'empty' }, 'The recycle bin is empty.')))))),
+      (r.projects && r.projects.length) ? [
+        h('h2', { style: { margin: '18px 0 8px' } }, `Deleted / Scrapped Projects (${r.projects.length})`),
+        h('div', { class: 'panel', style: { overflow: 'auto' } }, h('table', { class: 'tbl' },
+          h('thead', null, h('tr', null, ['Code', 'Name', 'Files', 'Reason', 'Deleted', 'By', ''].map(t => h('th', null, t)))),
+          h('tbody', null, r.projects.map(pr => h('tr', null,
+            h('td', { class: 'mono' }, pr.code),
+            h('td', null, pr.name || ''),
+            h('td', { class: 'num' }, pr.file_count || 0),
+            h('td', { class: 'small' }, pr.reason || ''),
+            h('td', { class: 'small', title: pr.deleted_at || '' }, pr.deleted_at ? ago(pr.deleted_at) : ''),
+            h('td', null, pr.deleted_by_name || ''),
+            h('td', { class: 'nowrap' }, h('button', {
+              class: 'btn sm',
+              onclick: async () => {
+                try {
+                  const res = await post(`/api/recycle-bin/projects/${pr.id}/restore`, {});
+                  toast(`Restored ${res.project.code} (${res.project.restored_files} file(s) put back).`, 'ok');
+                  changed();
+                  draw();
+                } catch (e) { fail(e); }
+              },
+            }, 'Put back'))))))),
+      ] : null,
       admin ? await adminPart(r, draw) : null));
   };
   await draw();
