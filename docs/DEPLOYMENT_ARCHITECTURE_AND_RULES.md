@@ -146,7 +146,7 @@ Every human contributor, LLM assistant, and autonomous agent working on VEGAKosh
 9. **NEVER hardcode colour literals in `web/js/*.js`** or outside CSS custom property definitions (`--...`) in `web/app.css`. Use Carbon / CSS theme tokens so `g10` Light and `g90` Dark themes stay WCAG AA compliant.
 10. **NEVER store metadata or `.kosha` folders inside `C:\Kosha\`.** The 1:1 mirror invariant (`C:\Kosha\` == Kosha Explorer) is non-negotiable; client state belongs in `%LOCALAPPDATA%\VEGAKosha\` and shared DPAPI settings in `%APPDATA%\Kosha\`.
 11. **NEVER raise memory footprint above the 1 GiB Azure VM budget.** Keep `--workers 1`, `KOSHA_CLAMD_ENABLED=0`, and `MemoryMax=850M` in `kosha.service`. All external calls (AI, email, `rclone`, webhooks) must be queued/async with timeouts.
-12. **Preserve SPDX license headers and upstream attribution.** Credit **[Kosha](https://github.com/kishor-desarda/Kosha)** by **Kishor Desarda (`kishor-desarda`)** and keep `LICENSE` / `LICENSES/` intact.
+12. **Preserve SPDX license headers and attribution.** Keep the attribution notice in `README.md` and keep `LICENSE` / `LICENSES/` intact.
 13. **Always verify before finishing:** Run `node scripts/check_js.mjs`, relevant `pytest` suites (and `test_api.py` for backend changes), and `dotnet test` when modifying `.NET` projects. Note: `server/kosha/pgsql.py` translates SQLite-style SQL for PostgreSQL compatibility — keep SQL portable through `db.*`.
 
 ---
@@ -179,4 +179,4 @@ Every human contributor, LLM assistant, and autonomous agent working on VEGAKosh
 | 19 | **Web `CustomEvent` Names** | `kosha:*` | `web/js/*.js` cross-module event bus | Panels stop reacting to refreshes, bridge updates, and selection changes. |
 | 20 | **Office Add-in Identifiers** | `Kosha.Word.Group`, manifest IDs | `web/office-addin/` | Sideloaded Word/Excel/PowerPoint task panes stop matching installed manifests. |
 | 21 | **Docker & Artifact Names** | `kosha-data`, PG DB/user `kosha`, `Kosha_Season_*.zip`, `web/brand/kosha-*.png` | `docker-compose.yml`, `season_archive.py`, `web/brand/` | Existing Docker volumes detach; hardcoded image paths 404. |
-| 22 | **GitHub Repo & Upstream Links** | Brand is `VEGAKosha`; local folder is `d:\Kosha`; upstream is `kishor-desarda/Kosha` | `README.md`, `docs/`, `CITATION.cff`, GitHub links | Links to upstream attribution, issues, or docs break if rewritten blindly. |
+| 22 | **GitHub Repo vs Local Folder** | Brand is `VEGAKosha`; GitHub repo is `nadhvaith-droid/vegakosha`; local dev folder is `d:\Kosha` | `README.md`, `docs/`, `CITATION.cff`, GitHub links | Do not confuse runtime `kosha` identifiers with the repository name. |

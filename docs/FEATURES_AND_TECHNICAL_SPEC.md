@@ -1,6 +1,6 @@
 # VEGAKosha — Complete Features & Technical Specification
 
-> **Attribution:** VEGAKosha is forked from and built upon **[Kosha](https://github.com/kishor-desarda/Kosha)** by **Kishor Desarda (`kishor-desarda`)**, licensed under **GNU AGPL-3.0-or-later** (core server and web client), **Apache-2.0** (SDKs and add-ins), and **CC BY 4.0** (packs and documentation).
+> **License:** GNU AGPL-3.0-or-later (core server and web client), Apache-2.0 (SDKs and add-ins), CC BY 4.0 (packs and documentation). See [`../README.md`](../README.md) for attribution.
 >
 > **Snapshot date:** 2026-12-22 · **Production URL:** `https://pdm.teamvega.space` · **Repo layout:** `d:\Kosha` (Windows dev) / `/opt/kosha/app/` (Azure VM)
 >

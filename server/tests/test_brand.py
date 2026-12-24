@@ -59,7 +59,7 @@ def test_readme_and_llms_txt_links_resolve():
         assert (ROOT / path).is_file(), path
     llms = (ROOT / "llms.txt").read_text(encoding="utf-8")
     assert llms.startswith("# Kosha\n\n> ")
-    prefix = "https://github.com/kishor-desarda/Kosha/blob/main/"
+    prefix = "https://github.com/nadhvaith-droid/vegakosha/blob/main/"
     links = re.findall(r"\]\((https://[^)]+)\)", llms)
     assert links
     for url in links:

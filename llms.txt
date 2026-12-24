@@ -1,6 +1,6 @@
 # VEGAKosha
 
-> VEGAKosha is a self-hosted product lifecycle management (PLM) and product data management (PDM) workbench forked from [Kosha](https://github.com/kishor-desarda/Kosha) by Kishor Desarda (`kishor-desarda`). It combines a Python server (Starlette + Uvicorn, SQLite WAL or PostgreSQL), a zero-bundler browser UI built with IBM Carbon Web Components (`g10`/`g90`) and AG Grid Community (`Balham`), a .NET 8 WebView2 Desktop app (`Kosha.Desktop.exe`) with a live 1:1 `C:\Kosha\` mirror, and a SolidWorks COM add-in (`Kosha.SolidWorks.dll`). Licences: AGPL-3.0-or-later (core/web), Apache-2.0 (SDKs/add-ins), CC BY 4.0 (packs/docs).
+> VEGAKosha is a self-hosted product lifecycle management (PLM) and product data management (PDM) workbench (`https://github.com/nadhvaith-droid/vegakosha`). It combines a Python server (Starlette + Uvicorn, SQLite WAL or PostgreSQL), a zero-bundler browser UI built with IBM Carbon Web Components (`g10`/`g90`) and AG Grid Community (`Balham`), a .NET 8 WebView2 Desktop app (`Kosha.Desktop.exe`) with a live 1:1 `C:\Kosha\` mirror, and a SolidWorks COM add-in (`Kosha.SolidWorks.dll`). Licences: AGPL-3.0-or-later (core/web), Apache-2.0 (SDKs/add-ins), CC BY 4.0 (packs/docs).
 
 Key facts:
 
@@ -22,5 +22,5 @@ Key facts:
 
 ## Attribution & Licence
 
-- Upstream project: [Kosha by kishor-desarda](https://github.com/kishor-desarda/Kosha)
+- Attribution: see [README.md](README.md)
 - Licence: [GNU AGPL-3.0-or-later](LICENSE)

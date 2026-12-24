@@ -6,7 +6,7 @@ links to the longer page.
 
 ## Installing
 
-- **Docker:** `docker run -p 8080:8080 -v kosha-data:/data ghcr.io/kishor-desarda/kosha:<version>`. The image
+- **Docker:** `docker run -p 8080:8080 -v kosha-data:/data ghcr.io/nadhvaith-droid/vegakosha:<version>`. The image
   of each release is listed in its release notes, with a software bill of materials (SBOM) and signed build
   provenance attached.
 - **Hosting platform (for example Railway):** deploy the repository; it builds the `Dockerfile` and

@@ -1,9 +1,8 @@
 {
-  "description": "Open-source PLM/PDM for engineering companies: CAD file revision control, BOMs and change orders. Self-hosted, Python.",
-  "homepage": "",
+  "description": "VEGAKosha: self-hosted PLM/PDM workbench for engineering teams with 1:1 Desktop mirror, SolidWorks add-in, KiCad workflow, BOMs, and change orders.",
+  "homepage": "https://pdm.teamvega.space",
   "topics": [
-    "plm", "pdm", "product-lifecycle-management", "product-data-management", "bom", "bill-of-materials",
-    "engineering-change-order", "cad", "solidworks", "dxf",
-    "oidc", "manufacturing", "self-hosted", "python"
+    "vegakosha", "plm", "pdm", "bom", "solidworks", "kicad", "cad",
+    "engineering-change-order", "self-hosted", "python", "dotnet"
   ]
 }

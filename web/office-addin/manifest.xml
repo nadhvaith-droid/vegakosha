@@ -22,7 +22,7 @@
   <Description DefaultValue="Insert part numbers from VEGAKosha and check this document in to VEGAKosha, the open-source PLM."/>
   <IconUrl DefaultValue="https://kosha.example.com/static/office-addin/assets/icon-32.png"/>
   <HighResolutionIconUrl DefaultValue="https://kosha.example.com/static/office-addin/assets/icon-64.png"/>
-  <SupportUrl DefaultValue="https://github.com/kishor-desarda/Kosha/blob/main/docs/office-addin.md"/>
+  <SupportUrl DefaultValue="https://github.com/nadhvaith-droid/vegakosha/blob/main/docs/office-addin.md"/>
   <AppDomains>
     <AppDomain>https://kosha.example.com</AppDomain>
   </AppDomains>
@@ -163,7 +163,7 @@
       <bt:Urls>
         <bt:Url id="Kosha.Commands.Url" DefaultValue="https://kosha.example.com/static/office-addin/commands.html"/>
         <bt:Url id="Kosha.Taskpane.Url" DefaultValue="https://kosha.example.com/static/office-addin/taskpane.html"/>
-        <bt:Url id="Kosha.Help.Url" DefaultValue="https://github.com/kishor-desarda/Kosha/blob/main/docs/office-addin.md"/>
+        <bt:Url id="Kosha.Help.Url" DefaultValue="https://github.com/nadhvaith-droid/vegakosha/blob/main/docs/office-addin.md"/>
       </bt:Urls>
       <bt:ShortStrings>
         <bt:String id="Kosha.Group.Label" DefaultValue="VEGAKosha"/>

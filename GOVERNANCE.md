@@ -29,7 +29,7 @@ Maintainers who are inactive for a year move to *emeritus* and can return at any
 
 | Name | GitHub | Areas |
 | --- | --- | --- |
-| Kishor Desarda | @kishor-desarda | Lead maintainer; all areas |
+| VEGAKosha team | @nadhvaith-droid | Maintainer; all areas |
 
 ## Licences and contributions
 

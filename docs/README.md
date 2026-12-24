@@ -1,6 +1,6 @@
 # VEGAKosha Documentation
 
-> Based on **[Kosha](https://github.com/kishor-desarda/Kosha)** by **Kishor Desarda (`kishor-desarda`)** — AGPL-3.0-or-later (core/web), Apache-2.0 (SDKs/add-ins), CC BY 4.0 (packs/docs).
+> Self-hosted PLM/PDM workbench for small engineering teams — AGPL-3.0-or-later (core/web), Apache-2.0 (SDKs/add-ins), CC BY 4.0 (packs/docs). See [`../README.md`](../README.md) for attribution.
 
 ## Core Reference (Start Here)
 

@@ -69,7 +69,7 @@ Requires **Python 3.10+**.
 
 ```powershell
 # Clone and create venv
-git clone https://github.com/kishor-desarda/Kosha.git vegakosha
+git clone https://github.com/nadhvaith-droid/vegakosha.git vegakosha
 cd vegakosha
 python -m venv .venv
 .venv\Scripts\activate

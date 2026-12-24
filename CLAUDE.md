@@ -1,6 +1,6 @@
 # VEGAKosha: notes for contributors and coding agents
 
-VEGAKosha is a self-hosted PLM/PDM platform based on **[Kosha](https://github.com/kishor-desarda/Kosha)** by Kishor Desarda (`kishor-desarda`) — AGPL-3.0-or-later core/web, Apache-2.0 SDK and add-ins, CC BY 4.0 packs/docs.
+VEGAKosha is a self-hosted PLM/PDM platform for a small engineering team (`https://github.com/nadhvaith-droid/vegakosha`) — AGPL-3.0-or-later core/web, Apache-2.0 SDK and add-ins, CC BY 4.0 packs/docs. See `README.md` for attribution.
 
 Read `README.md`, `docs/FEATURES_AND_TECHNICAL_SPEC.md`, and **`docs/DEPLOYMENT_ARCHITECTURE_AND_RULES.md`** (especially **Hard Rules** and the **`kosha` vs `VEGAKosha` Naming Conflicts Registry**) before making changes.
 
@@ -44,5 +44,5 @@ Additional repo checks: `ruff check server sdk addins scripts`, `python scripts/
 - **Web client rules:** Never add `?v=` query strings to `./core.js` imports. Zero colour literals in `web/js/*.js` or outside CSS custom properties in `web/app.css`. Keep `font-src 'self' data:` and `127.0.0.1:47321` in `server/kosha/headers.py`.
 - **1 GiB RAM production guardrail:** Keep `--workers 1`, `KOSHA_CLAMD_ENABLED=0`, and `MemoryMax=850M`.
 - **Product-agnostic demo data:** Fictional FSAE student engineering team (`/Chassis`, `/Suspension`, `/Powertrain`, `/Avionics-PCB`, `/Aero`; `demo`/`demo`, `maya`, `rohan`, `elena`, `alex`, `sam`, `machinist`).
-- **Licences & attribution:** SPDX header on every file; preserve upstream attribution to `kishor-desarda/Kosha`.
+- **Licences & attribution:** SPDX header on every file; keep the attribution notice in `README.md` and keep `LICENSE` / `LICENSES/` intact.
 - **Commits:** Conventional Commits style, signed off (`git commit -s`).
