@@ -28,7 +28,8 @@ class _FakeHttp:
     def __init__(self, responses):
         self._r = responses
 
-    def post(self, path, data=None, headers=None):
+    def post(self, path, json_body=None, *, form=None, headers=None):
+        assert form is not None
         return _FakeResp(self._r["token"])
 
     def get(self, path, headers=None):

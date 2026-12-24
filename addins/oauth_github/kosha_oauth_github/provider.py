@@ -97,7 +97,7 @@ class GitHubOAuthProvider(RedirectProvider):
             tr = self._http(self.token_url).post(
                 tok_path,
                 headers={"Accept": "application/json"},
-                data={
+                form={
                     "client_id": self.client_id,
                     "client_secret": self.client_secret,
                     "code": code,

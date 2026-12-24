@@ -108,7 +108,7 @@ class GoogleOAuthProvider(RedirectProvider):
         try:
             tr = tok_cli.post(
                 tok_path,
-                data={
+                form={
                     "code": code,
                     "client_id": self.client_id,
                     "client_secret": self.client_secret,
@@ -118,8 +118,20 @@ class GoogleOAuthProvider(RedirectProvider):
                 },
             )
             tok = tr.json()
-        except (HttpError, ValueError) as e:
-            raise SignInError(f"Could not exchange Google authorization code: {e}") from None
+        except HttpError as e:
+            err = ""
+            try:
+                import json as _json
+                err = _json.loads(getattr(e, "detail", "") or "{}").get("error", "")
+            except (ValueError, AttributeError):
+                pass
+            if err == "invalid_client" or getattr(e, "status", None) == 401:
+                raise SignInError("Google refused the Client ID or Client secret. Re-enter them under Admin › Add-ins.") from None
+            if err == "invalid_grant":
+                raise SignInError("Google refused the authorization code (expired or already used). Please try signing in again.") from None
+            raise SignInError(f"Could not exchange Google authorization code ({e}{': ' + err if err else ''}).") from None
+        except ValueError as e:
+            raise SignInError(f"Could not parse Google token response: {e}") from None
 
         access_token = str(tok.get("access_token") or "")
         if not access_token:
