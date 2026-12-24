@@ -41,7 +41,7 @@ SETTING_KEY = "directory_sign_in"
 DEFAULTS: dict[str, Any] = {
     "group_roles": [],               # [{"group": "kosha-engineers", "role": "engineer"}, ...]
     "default_role": "",              # role for people in none of the groups; "" = they cannot sign in
-    "create_users": True,            # a first directory sign-in creates the Kosha user
+    "create_users": False,           # closed-team default: never auto-create accounts unless admin opts in or user has an invite
     "roles_from_directory": True,    # the role follows the groups at every sign-in
 }
 EXTERNAL_PASSWORD = "!directory"     # stored as the password of users made by a directory sign-in: never matches
@@ -295,8 +295,6 @@ def _complete(provider_id: str, pname: str, ident: Identity, override_role: str 
     role = role_for(groups)
     if role is None and override_role and override_role in ROLE_LEVEL:
         role = override_role
-    if role is None and "oauth:auto" in [str(g).casefold() for g in groups] and cfg.get("create_users", True):
-        role = "engineer"
     no_group = Refused("You signed in to the directory, but you are not in a group that gives access to Kosha. "
                        "Ask your Kosha administrator to add your group under Admin › Sign-in & sessions.",
                        "no_kosha_group", None, f"in none of the listed groups ({', '.join(groups[:10]) or 'no groups'})")
@@ -316,13 +314,19 @@ def _complete(provider_id: str, pname: str, ident: Identity, override_role: str 
                 raise Refused("Your Kosha account is switched off. Ask your Kosha administrator to switch it on.",
                               "account_disabled", u["id"], "Kosha account deactivated")
             if role is None:
-                no_group.user_id = u["id"]
-                raise no_group
+                if not cfg["group_roles"] or not cfg["roles_from_directory"]:
+                    role = u["role"]
+                else:
+                    no_group.user_id = u["id"]
+                    raise no_group
             how = "linked account"
         else:
             if role is None:
-                raise no_group
-            if not cfg["create_users"]:
+                raise Refused("You signed in to the directory, but you have no VEGAKosha account yet. Ask your "
+                              "administrator to add your account or send you an invite link.",
+                              "no_kosha_account", None,
+                              f"no linked Kosha user and in none of the listed groups ({', '.join(groups[:10]) or 'no groups'})")
+            if not cfg["create_users"] and not override_role:
                 raise Refused("You signed in to the directory, but you have no Kosha account yet. Ask your Kosha "
                               "administrator to add you.", "no_kosha_account", None, "no linked Kosha user")
             username = _clean_username(ident.username)

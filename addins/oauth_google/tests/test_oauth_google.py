@@ -66,11 +66,13 @@ def test_google_manifest_and_domain_allowlist():
     qs = urllib.parse.parse_qs(urllib.parse.urlsplit(st.url).query)
     assert qs["hd"] == ["youruniversity.edu"]
     assert qs["code_challenge_method"] == ["S256"]
+    assert qs["scope"] == ["openid email profile"]
 
     ident = p_ok.finish("https://pdm.test/cb", {"code": "authcode", "state": "state-1"}, st.saved)
     assert ident.external_id == "google:g-999"
     assert ident.username == "asha"
-    assert "oauth:auto" in ident.groups
+    assert "oauth:google" in ident.groups
+    assert "oauth:auto" not in ident.groups
 
     # Personal @gmail.com blocked unless invited
     p_gmail = GoogleOAuthProvider(_ctx(settings, {

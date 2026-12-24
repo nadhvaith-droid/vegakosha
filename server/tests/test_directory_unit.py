@@ -21,7 +21,8 @@ def mapped(kdb):
     registry.discover()          # the official sign-in add-ins in addins/ (links name one of them)
     directory.save_settings({"group_roles": [{"group": "Kosha Engineers", "role": "engineer"},
                                              {"group": "Kosha Approvers", "role": "approver"},
-                                             {"group": "Kosha Admins", "role": "admin"}]})
+                                             {"group": "Kosha Admins", "role": "admin"}],
+                             "create_users": True})
     return kdb
 
 
@@ -96,7 +97,7 @@ def test_the_built_in_admin_is_never_linked(mapped):
 def test_refusals_say_what_to_do(mapped):
     with pytest.raises(directory.Refused) as e:
         directory.complete_sign_in(OIDC, ident(groups=("Sales",)), "x")
-    assert e.value.code == "no_kosha_group" and "Admin › Sign-in & sessions" in e.value.message
+    assert e.value.code == "no_kosha_account"
     assert not db.scalar("SELECT COUNT(*) FROM users")
     directory.save_settings({"create_users": False})
     with pytest.raises(directory.Refused) as e:
@@ -182,3 +183,51 @@ def test_round_trips_are_single_use_bound_to_the_browser_and_expire(mapped, monk
     with pytest.raises(ApiError) as e:
         directory.begin("org.kosha.oidc", "https://plm.example.com/cb", "10.0.0.7")
     assert e.value.status == 429
+
+
+def test_closed_team_google_sso_guardrail(kdb):
+    from kosha.addins import registry
+    registry.discover()
+    GOOGLE = "org.kosha.oauth-google"
+
+    # Closed-team defaults: create_users is False, no default_role, no group_roles.
+    assert directory.settings()["create_users"] is False
+
+    # Unknown Google email (even if carrying oauth:google or legacy oauth:auto) is rejected.
+    stranger = Identity(
+        external_id="google:stranger-1",
+        username="stranger",
+        full_name="Random Stranger",
+        email="stranger@gmail.com",
+        groups=("oauth:google", "oauth:auto", "domain:gmail.com"),
+    )
+    with pytest.raises(directory.Refused) as exc:
+        directory.complete_sign_in(GOOGLE, stranger, "203.0.113.5")
+    assert exc.value.code == "no_kosha_account"
+    assert db.scalar("SELECT COUNT(*) FROM users") == 0
+
+    # Pre-created and linked team member signs in cleanly and keeps their assigned Kosha role.
+    uid = _local_user("rohan", role="engineer")
+    directory.link(uid, GOOGLE, "rohan", None)
+    member = Identity(
+        external_id="google:rohan-1",
+        username="rohan",
+        full_name="Rohan Das",
+        email="rohan@iitkgp.ac.in",
+        groups=("oauth:google", "domain:iitkgp.ac.in"),
+    )
+    u = directory.complete_sign_in(GOOGLE, member, "203.0.113.6")
+    assert u["id"] == uid and u["role"] == "engineer"
+    assert directory.is_linked(uid)
+
+    # Redeemed invite token allows onboarding a new member even with create_users=False.
+    invited = Identity(
+        external_id="google:meera-1",
+        username="meera",
+        full_name="Meera Sen",
+        email="meera@iitkgp.ac.in",
+        groups=("oauth:google", "domain:iitkgp.ac.in"),
+    )
+    u_inv = directory.complete_sign_in(GOOGLE, invited, "203.0.113.7", override_role="viewer")
+    assert u_inv["username"] == "meera" and u_inv["role"] == "viewer"
+    assert directory.is_linked(u_inv["id"])

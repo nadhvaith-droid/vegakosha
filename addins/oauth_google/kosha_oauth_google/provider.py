@@ -145,7 +145,7 @@ class GoogleOAuthProvider(RedirectProvider):
 
         username = email.split("@", 1)[0]
         domain = email.split("@", 1)[1].lower() if "@" in email else ""
-        groups = ["oauth:google", "oauth:auto"]
+        groups = ["oauth:google"]
         if domain:
             groups.append(f"domain:{domain}")
         return Identity(
